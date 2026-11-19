@@ -20,6 +20,12 @@ import type { RootNode } from "./nodes/root-node";
 import type { ExportFormat, ExportQuality } from "@/export";
 import { CanvasRenderer } from "./canvas-renderer";
 import { threeCompositor } from "./compositor/three-compositor";
+import {
+	ExportProfiler,
+	dumpExportPerfSummary,
+} from "@/diagnostics/export-perf";
+import { shouldEmitExportProgress } from "./export-progress";
+import { buildPreferredExportVideoConfig } from "./export-encode-config";
 
 type ExportParams = {
 	/** Project / logical canvas size (element layout space). */
@@ -126,10 +132,22 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 			target: new BufferTarget(),
 		});
 
-		const videoSource = new CanvasSource(this.renderer.getOutputCanvas(), {
-			codec: this.format === "webm" ? "vp9" : "avc",
-			bitrate: qualityMap[this.quality],
-		});
+		const videoCodec = this.format === "webm" ? "vp9" : "avc";
+		const videoBitrate = qualityMap[this.quality];
+		const profiler = new ExportProfiler({ hardwareEncode: true });
+		profiler.beginExport();
+
+		const videoSource = new CanvasSource(
+			this.renderer.getOutputCanvas(),
+			buildPreferredExportVideoConfig({
+				codec: videoCodec,
+				bitrate: videoBitrate,
+				fpsFloat,
+			}),
+		);
+
+		let lastEmitMs = 0;
+		let lastEmitRatio = -1;
 
 		output.addVideoTrack(videoSource, { frameRate: fpsFloat });
 
@@ -164,25 +182,51 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 		for (let i = 0; i < frameCount; i++) {
 			if (this.isCancelled) {
 				await output.cancel();
+				dumpExportPerfSummary(
+					profiler.endExport({ frameCount: i, cancelled: true }),
+				);
 				this.emit("cancelled");
 				return null;
 			}
 
 			const timeTicks = i * ticksPerFrame;
 			const timeSeconds = mediaTimeToSeconds({ time: timeTicks });
-			await this.renderer.render({ node: rootNode, time: timeTicks, waitForFlowerText: true });
-			// CanvasSource reads shared WebGL canvas — assert export size every frame.
-			threeCompositor.ensureInitialized({
-				width: this.renderer.width,
-				height: this.renderer.height,
-			});
-			await videoSource.add(timeSeconds, 1 / fpsFloat);
 
-			this.emit("progress", i / frameCount);
+			profiler.beginFrame(i);
+			const compositeStart = performance.now();
+			await this.renderer.render({
+				node: rootNode,
+				time: timeTicks,
+				waitForFlowerText: true,
+			});
+			profiler.markPhase("composite", performance.now() - compositeStart);
+
+			const encodeWaitStart = performance.now();
+			await videoSource.add(timeSeconds, 1 / fpsFloat);
+			profiler.markPhase("encodeWait", performance.now() - encodeWaitStart);
+			profiler.endFrame();
+
+			const nowMs = performance.now();
+			if (
+				shouldEmitExportProgress({
+					frameIndex: i,
+					frameCount,
+					lastEmitMs,
+					lastEmitRatio,
+					nowMs,
+				})
+			) {
+				this.emit("progress", i / frameCount);
+				lastEmitMs = nowMs;
+				lastEmitRatio = i / frameCount;
+			}
 		}
 
 		if (this.isCancelled) {
 			await output.cancel();
+			dumpExportPerfSummary(
+				profiler.endExport({ frameCount, cancelled: true }),
+			);
 			this.emit("cancelled");
 			return null;
 		}
@@ -190,6 +234,10 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 		videoSource.close();
 		await output.finalize();
 		this.emit("progress", 1);
+
+		dumpExportPerfSummary(
+			profiler.endExport({ frameCount, cancelled: false }),
+		);
 
 		const buffer = output.target.buffer;
 		if (!buffer) {
