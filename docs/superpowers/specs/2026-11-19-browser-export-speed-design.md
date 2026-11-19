@@ -1,7 +1,7 @@
 # Browser Export Speed — Design
 
 **Date:** 2026-11-19  
-**Status:** Approved for planning  
+**Status:** Implemented on feature/browser-export-speed (Tasks 1–3); Phase 0 baseline + acceptance measurement pending human Chrome export with `window.__exportPerf=true`  
 **Scope:** Browser NLE only (no Electron/ffmpeg native encode in this cycle)  
 **Approach:** A — in-place pipeline + hardware encode preference + avoid redundant work
 
@@ -145,3 +145,12 @@ Ordered by expected risk/reward after Phase 0:
 0 → 1 → 2 → 3 (1–5 as justified by Phase 0 numbers) → 4.
 
 Do not start Phase 3 items that Phase 0 shows are already &lt;10% of frame time.
+
+## Implementation notes
+
+Landed on `feature/browser-export-speed` (commit themes):
+
+- **ExportProfiler + progress throttle** — `export-perf` diagnostics spans and summary dump; progress emits capped at ~100 ms / 1% (always 0 and 1).
+- **SceneExporter instrumentation + prefer-hardware config** — Phase 0 per-frame phase spans; `CanvasSource` uses `hardwareAcceleration: "prefer-hardware"`, `latencyMode: "quality"`, `keyFrameInterval` ~2 s, with silent SW fallback.
+- **Depth-1 render/encode overlap + software fallback** — at most one in-flight `add()`; render `i+1` while encode `i` runs; HW recreate on failure.
+- **Tasks 4–6 gated/skipped** — `ensureInitialized` trim, flower short-circuit, prefetch depth, static-frame reuse deferred until Phase 0 numbers justify them.
