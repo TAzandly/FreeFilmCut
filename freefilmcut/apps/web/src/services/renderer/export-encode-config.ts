@@ -1,4 +1,4 @@
-import type { VideoEncodingConfig } from "mediabunny";
+import type { Quality, VideoEncodingConfig } from "mediabunny";
 
 type Codec = "avc" | "vp9";
 
@@ -8,7 +8,7 @@ export function buildPreferredExportVideoConfig({
 	fpsFloat: _fpsFloat,
 }: {
 	codec: Codec;
-	bitrate: number;
+	bitrate: number | Quality;
 	fpsFloat: number;
 }): VideoEncodingConfig {
 	return {
@@ -25,7 +25,7 @@ export function buildSoftwareExportVideoConfig({
 	bitrate,
 }: {
 	codec: Codec;
-	bitrate: number;
+	bitrate: number | Quality;
 	fpsFloat?: number;
 }): VideoEncodingConfig {
 	return {

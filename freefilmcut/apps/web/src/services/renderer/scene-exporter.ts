@@ -25,7 +25,60 @@ import {
 	dumpExportPerfSummary,
 } from "@/diagnostics/export-perf";
 import { shouldEmitExportProgress } from "./export-progress";
-import { buildPreferredExportVideoConfig } from "./export-encode-config";
+import {
+	buildPreferredExportVideoConfig,
+	buildSoftwareExportVideoConfig,
+} from "./export-encode-config";
+
+/**
+ * First video `add` failed before any frame was accepted. Caller retries once
+ * with {@link buildSoftwareExportVideoConfig}.
+ */
+const SOFTWARE_ENCODE_FALLBACK = Symbol("software-encode-fallback");
+
+type InflightEncode = {
+	/** Settles when `add` settles. Does not reject. */
+	done: Promise<void>;
+	/** Rejection from `add`, if it failed. */
+	failure: () => unknown;
+};
+
+/**
+ * Attach a handler immediately so an encode rejection during the overlapped
+ * render is not an unhandled rejection. Callers inspect `failure()` after `done`.
+ */
+function trackEncode(pending: Promise<void>): InflightEncode {
+	let captured: unknown;
+	let failed = false;
+	const done = pending.then(
+		() => undefined,
+		(error: unknown) => {
+			failed = true;
+			captured = error;
+		},
+	);
+	return {
+		done,
+		failure: () =>
+			failed
+				? (captured ?? new Error("Failed to encode video frame"))
+				: undefined,
+	};
+}
+
+function asExportError(error: unknown): Error {
+	if (error instanceof Error) return error;
+	if (typeof error === "string" && error.length > 0) return new Error(error);
+	return new Error("Failed to export video");
+}
+
+async function cancelOutputQuietly(output: Output): Promise<void> {
+	try {
+		await output.cancel();
+	} catch {
+		// Best-effort release when the output is already canceled or finalized.
+	}
+}
 
 type ExportParams = {
 	/** Project / logical canvas size (element layout space). */
@@ -123,7 +176,41 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 			(TICKS_PER_SECOND * fps.denominator) / fps.numerator,
 		);
 		const frameCount = Math.floor(rootNode.duration / ticksPerFrame);
+		const attempt = {
+			rootNode,
+			fpsFloat,
+			ticksPerFrame,
+			frameCount,
+		};
 
+		// One software retry when the preferred encoder rejects the first add
+		// before any frame is accepted. Later failures are not retried.
+		const preferred = await this.exportAttempt({
+			...attempt,
+			hardwareEncode: true,
+		});
+		if (preferred !== SOFTWARE_ENCODE_FALLBACK) return preferred;
+
+		const software = await this.exportAttempt({
+			...attempt,
+			hardwareEncode: false,
+		});
+		return software === SOFTWARE_ENCODE_FALLBACK ? null : software;
+	}
+
+	private async exportAttempt({
+		rootNode,
+		fpsFloat,
+		ticksPerFrame,
+		frameCount,
+		hardwareEncode,
+	}: {
+		rootNode: RootNode;
+		fpsFloat: number;
+		ticksPerFrame: number;
+		frameCount: number;
+		hardwareEncode: boolean;
+	}): Promise<ArrayBuffer | null | typeof SOFTWARE_ENCODE_FALLBACK> {
 		const outputFormat =
 			this.format === "webm" ? new WebMOutputFormat() : new Mp4OutputFormat();
 
@@ -134,20 +221,31 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 
 		const videoCodec = this.format === "webm" ? "vp9" : "avc";
 		const videoBitrate = qualityMap[this.quality];
-		const profiler = new ExportProfiler({ hardwareEncode: true });
+		const profiler = new ExportProfiler({ hardwareEncode });
 		profiler.beginExport();
+
+		const videoConfig = hardwareEncode
+			? buildPreferredExportVideoConfig({
+					codec: videoCodec,
+					bitrate: videoBitrate,
+					fpsFloat,
+				})
+			: buildSoftwareExportVideoConfig({
+					codec: videoCodec,
+					bitrate: videoBitrate,
+					fpsFloat,
+				});
 
 		const videoSource = new CanvasSource(
 			this.renderer.getOutputCanvas(),
-			buildPreferredExportVideoConfig({
-				codec: videoCodec,
-				bitrate: videoBitrate,
-				fpsFloat,
-			}),
+			videoConfig,
 		);
 
 		let lastEmitMs = 0;
 		let lastEmitRatio = -1;
+		// Frames whose add() promise resolved. Stays 0 until the first success,
+		// which is what gates the single software retry.
+		let acceptedFrames = 0;
 
 		output.addVideoTrack(videoSource, { frameRate: fpsFloat });
 
@@ -172,16 +270,65 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 			output.addAudioTrack(audioSource);
 		}
 
-		await output.start();
+		try {
+			await output.start();
+		} catch (error) {
+			await cancelOutputQuietly(output);
+			throw error;
+		}
 
 		if (audioSource && this.audioBuffer) {
-			await audioSource.add(this.audioBuffer);
-			audioSource.close();
+			try {
+				await audioSource.add(this.audioBuffer);
+				audioSource.close();
+			} catch (error) {
+				await cancelOutputQuietly(output);
+				throw error;
+			}
 		}
+
+		const failEncode = async ({
+			error,
+			reportedFrames,
+			extra,
+		}: {
+			error: unknown;
+			reportedFrames: number;
+			extra: InflightEncode | null;
+		}): Promise<ArrayBuffer | null | typeof SOFTWARE_ENCODE_FALLBACK> => {
+			if (extra) await extra.done;
+			if (this.isCancelled) {
+				await cancelOutputQuietly(output);
+				dumpExportPerfSummary(
+					profiler.endExport({ frameCount: reportedFrames, cancelled: true }),
+				);
+				this.emit("cancelled");
+				return null;
+			}
+			await cancelOutputQuietly(output);
+			// Config/encode errors surface on the first add (often after await of
+			// isConfigSupported). Retry only before any add has resolved.
+			if (hardwareEncode && acceptedFrames === 0) {
+				return SOFTWARE_ENCODE_FALLBACK;
+			}
+			dumpExportPerfSummary(
+				profiler.endExport({ frameCount: reportedFrames, cancelled: false }),
+			);
+			this.emit("error", asExportError(error));
+			return null;
+		};
+
+		// Depth-1 pipeline. CanvasSource.add snapshots the canvas synchronously:
+		// mediabunny CanvasSource.add (media-source.ts) constructs a VideoSample
+		// from the canvas, and VideoSample (sample.ts) runs `new VideoFrame(canvas)`
+		// before VideoEncoderWrapper.add awaits encoder setup or backpressure.
+		// The next render may therefore overlap the in-flight encode. No canvas copy.
+		let inflight: InflightEncode | null = null;
 
 		for (let i = 0; i < frameCount; i++) {
 			if (this.isCancelled) {
-				await output.cancel();
+				if (inflight) await inflight.done;
+				await cancelOutputQuietly(output);
 				dumpExportPerfSummary(
 					profiler.endExport({ frameCount: i, cancelled: true }),
 				);
@@ -189,21 +336,62 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 				return null;
 			}
 
-			const timeTicks = i * ticksPerFrame;
-			const timeSeconds = mediaTimeToSeconds({ time: timeTicks });
-
 			profiler.beginFrame(i);
-			const compositeStart = performance.now();
-			await this.renderer.render({
-				node: rootNode,
-				time: timeTicks,
-				waitForFlowerText: true,
-			});
-			profiler.markPhase("composite", performance.now() - compositeStart);
+			const c0 = performance.now();
+			try {
+				await this.renderer.render({
+					node: rootNode,
+					time: i * ticksPerFrame,
+					waitForFlowerText: true,
+				});
+			} catch (error) {
+				if (inflight) await inflight.done;
+				await cancelOutputQuietly(output);
+				throw error;
+			}
+			profiler.markPhase("composite", performance.now() - c0);
 
-			const encodeWaitStart = performance.now();
-			await videoSource.add(timeSeconds, 1 / fpsFloat);
-			profiler.markPhase("encodeWait", performance.now() - encodeWaitStart);
+			const timeSeconds = mediaTimeToSeconds({ time: i * ticksPerFrame });
+			// add(i-1) can reject during render(i) (encoder config). Skip another
+			// add in that case; otherwise capture frame i before awaiting it.
+			const earlyEncodeError = inflight?.failure();
+			if (inflight && earlyEncodeError) {
+				await inflight.done;
+				return failEncode({
+					error: earlyEncodeError,
+					reportedFrames: i,
+					extra: null,
+				});
+			}
+
+			let addPromise: Promise<void>;
+			try {
+				// Sync capture of frame i happens before this promise yields.
+				addPromise = videoSource.add(timeSeconds, 1 / fpsFloat);
+			} catch (error) {
+				if (inflight) {
+					await inflight.done;
+					if (!inflight.failure()) acceptedFrames += 1;
+				}
+				return failEncode({ error, reportedFrames: i, extra: null });
+			}
+
+			const tracked = trackEncode(addPromise);
+			if (inflight) {
+				const w0 = performance.now();
+				await inflight.done;
+				const encodeError = inflight.failure();
+				if (encodeError) {
+					return failEncode({
+						error: encodeError,
+						reportedFrames: i,
+						extra: tracked,
+					});
+				}
+				profiler.markPhase("encodeWait", performance.now() - w0);
+				acceptedFrames += 1;
+			}
+			inflight = tracked;
 			profiler.endFrame();
 
 			const nowMs = performance.now();
@@ -223,7 +411,8 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 		}
 
 		if (this.isCancelled) {
-			await output.cancel();
+			if (inflight) await inflight.done;
+			await cancelOutputQuietly(output);
 			dumpExportPerfSummary(
 				profiler.endExport({ frameCount, cancelled: true }),
 			);
@@ -231,13 +420,25 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 			return null;
 		}
 
+		if (inflight) {
+			// Tail drain of the last add. beginFrame already ended, so this wait
+			// is not recorded as encodeWait.
+			await inflight.done;
+			const encodeError = inflight.failure();
+			if (encodeError) {
+				return failEncode({
+					error: encodeError,
+					reportedFrames: frameCount,
+					extra: null,
+				});
+			}
+		}
+
 		videoSource.close();
 		await output.finalize();
 		this.emit("progress", 1);
 
-		dumpExportPerfSummary(
-			profiler.endExport({ frameCount, cancelled: false }),
-		);
+		dumpExportPerfSummary(profiler.endExport({ frameCount, cancelled: false }));
 
 		const buffer = output.target.buffer;
 		if (!buffer) {
