@@ -274,6 +274,9 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 			await output.start();
 		} catch (error) {
 			await cancelOutputQuietly(output);
+			dumpExportPerfSummary(
+				profiler.endExport({ frameCount: 0, cancelled: this.isCancelled }),
+			);
 			throw error;
 		}
 
@@ -283,6 +286,9 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 				audioSource.close();
 			} catch (error) {
 				await cancelOutputQuietly(output);
+				dumpExportPerfSummary(
+					profiler.endExport({ frameCount: 0, cancelled: this.isCancelled }),
+				);
 				throw error;
 			}
 		}
@@ -309,6 +315,12 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 			// Config/encode errors surface on the first add (often after await of
 			// isConfigSupported). Retry only before any add has resolved.
 			if (hardwareEncode && acceptedFrames === 0) {
+				dumpExportPerfSummary(
+					profiler.endExport({
+						frameCount: reportedFrames,
+						cancelled: false,
+					}),
+				);
 				return SOFTWARE_ENCODE_FALLBACK;
 			}
 			dumpExportPerfSummary(
@@ -347,6 +359,9 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 			} catch (error) {
 				if (inflight) await inflight.done;
 				await cancelOutputQuietly(output);
+				dumpExportPerfSummary(
+					profiler.endExport({ frameCount: i, cancelled: this.isCancelled }),
+				);
 				throw error;
 			}
 			profiler.markPhase("composite", performance.now() - c0);
