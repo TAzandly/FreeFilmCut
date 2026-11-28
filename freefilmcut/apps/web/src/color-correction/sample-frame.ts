@@ -125,20 +125,26 @@ async function sampleVideoFrame({
 	const requestId = crypto.randomUUID();
 
 	for (const time of times) {
-		const frame = await videoCache.getFrameAt({
+		const streamKey = colorCorrectionStreamKey({
 			mediaId,
-			file,
-			time,
-			streamKey: colorCorrectionStreamKey({
-				mediaId,
-				sampleTimeSeconds: time,
-				elementId,
-				requestId,
-			}),
+			sampleTimeSeconds: time,
+			elementId,
+			requestId,
 		});
-		if (!frame) continue;
-		const imageData = imageDataFromSource({ source: frame.canvas });
-		if (imageData) return imageData;
+		try {
+			const frame = await videoCache.getFrameAt({
+				mediaId,
+				file,
+				time,
+				streamKey,
+			});
+			if (!frame) continue;
+			const imageData = imageDataFromSource({ source: frame.canvas });
+			if (imageData) return imageData;
+		} finally {
+			// The key is unique per request, so nothing else can reuse this decoder.
+			videoCache.releaseStream({ mediaId, streamKey });
+		}
 	}
 	return null;
 }

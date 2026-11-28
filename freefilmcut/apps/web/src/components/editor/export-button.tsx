@@ -15,9 +15,8 @@ import { Progress } from "@/components/ui/progress";
 import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/utils/ui";
 import {
-	getExportMimeType,
 	getExportFileExtension,
-	downloadBuffer,
+	downloadBlob,
 } from "@/export";
 import { Check, Copy, Download, RotateCcw } from "lucide-react";
 import {
@@ -141,12 +140,14 @@ function ExportPopover({
 			return;
 		}
 
-		if (result.success && result.buffer) {
-			downloadBuffer({
-				buffer: result.buffer,
-				filename: `${activeProject.metadata.name}${getExportFileExtension({ format })}`,
-				mimeType: getExportMimeType({ format }),
-			});
+		if (result.success) {
+			if (result.blob && !result.alreadySaved) {
+				downloadBlob({
+					blob: result.blob,
+					filename: `${activeProject.metadata.name}${getExportFileExtension({ format })}`,
+				});
+			}
+			void result.release?.();
 
 			editor.project.clearExportState();
 			onOpenChange(false);
@@ -255,20 +256,26 @@ function ExportPopover({
 											>
 												<div className="flex items-center space-x-2">
 													<RadioGroupItem value="low" id="low" />
-													<Label htmlFor="low">Low - Smallest file size</Label>
+													<Label htmlFor="low">
+														Low — ~4 Mbps @1080p / ~15 Mbps @4K
+													</Label>
 												</div>
 												<div className="flex items-center space-x-2">
 													<RadioGroupItem value="medium" id="medium" />
-													<Label htmlFor="medium">Medium - Balanced</Label>
+													<Label htmlFor="medium">
+														Medium — ~8 Mbps @1080p / ~30 Mbps @4K
+													</Label>
 												</div>
 												<div className="flex items-center space-x-2">
 													<RadioGroupItem value="high" id="high" />
-													<Label htmlFor="high">High - Recommended</Label>
+													<Label htmlFor="high">
+														High — ~12 Mbps @1080p / ~45 Mbps @4K
+													</Label>
 												</div>
 												<div className="flex items-center space-x-2">
 													<RadioGroupItem value="very_high" id="very_high" />
 													<Label htmlFor="very_high">
-														Very high - Largest file size
+														Very high — ~20 Mbps @1080p / ~75 Mbps @4K
 													</Label>
 												</div>
 											</RadioGroup>

@@ -4,7 +4,6 @@ import {
 	Output,
 	Mp4OutputFormat,
 	WebMOutputFormat,
-	BufferTarget,
 	CanvasSource,
 	AudioBufferSource,
 	QUALITY_LOW,
@@ -17,24 +16,64 @@ import { mediaTimeToSeconds } from "opencut-wasm";
 import { TICKS_PER_SECOND } from "@/wasm";
 import { frameRateToFloat } from "@/fps/utils";
 import type { RootNode } from "./nodes/root-node";
-import type { ExportFormat, ExportQuality } from "@/export";
+import {
+	getExportMimeType,
+	type ExportFormat,
+	type ExportQuality,
+} from "@/export";
 import { CanvasRenderer } from "./canvas-renderer";
 import { threeCompositor } from "./compositor/three-compositor";
 import {
 	ExportProfiler,
 	dumpExportPerfSummary,
+	type ExportPerfSummary,
 } from "@/diagnostics/export-perf";
 import { shouldEmitExportProgress } from "./export-progress";
 import {
-	buildPreferredExportVideoConfig,
-	buildSoftwareExportVideoConfig,
+	buildExportVideoConfig,
+	resolveExportEncodePath,
+	resolveExportVideoBitrate,
+	type ExportEncodePath,
 } from "./export-encode-config";
+import { ensureVp9BitrateQuantizerEncoderRegistered } from "./vp9-bitrate-quantizer-encoder";
+
+ensureVp9BitrateQuantizerEncoderRegistered();
+import { videoCache } from "@/services/video-cache/service";
+import {
+	createExportOutputSession,
+	type ExportArtifact,
+} from "./export-output-target";
+import {
+	ExportMemorySampler,
+	dumpExportMemorySummary,
+	readJsHeapBytes,
+} from "@/diagnostics/export-memory";
 
 /**
- * First video `add` failed before any frame was accepted. Caller retries once
- * with {@link buildSoftwareExportVideoConfig}.
+ * Forward video-cache prefetch depth while an export is running. Each queued
+ * frame is a full-resolution canvas; deeper queues only trade memory for speed.
  */
-const SOFTWARE_ENCODE_FALLBACK = Symbol("software-encode-fallback");
+const EXPORT_VIDEO_PREFETCH_DEPTH = 1;
+
+/** Seconds a video stream may go unread during export before its decoder closes. */
+const EXPORT_STREAM_IDLE_SECONDS = 2;
+
+function createExportMemorySampler(): ExportMemorySampler {
+	return new ExportMemorySampler({
+		collect: (frameIndex) => {
+			const streams = videoCache.getStreamStats();
+			const gpu = threeCompositor.getMemoryStats();
+			return {
+				frameIndex,
+				jsHeapBytes: readJsHeapBytes(),
+				videoStreams: streams.count,
+				videoStreamKeys: streams.keys,
+				prefetchedFrames: streams.prefetchedFrames,
+				...gpu,
+			};
+		},
+	});
+}
 
 type InflightEncode = {
 	/** Settles when `add` settles. Does not reject. */
@@ -94,18 +133,21 @@ type ExportParams = {
 	quality: ExportQuality;
 	shouldIncludeAudio?: boolean;
 	audioBuffer?: AudioBuffer;
+	/** Suggested download / save-as filename including extension. */
+	suggestedName?: string;
 };
 
-const qualityMap = {
-	low: QUALITY_LOW,
-	medium: QUALITY_MEDIUM,
-	high: QUALITY_HIGH,
-	very_high: QUALITY_VERY_HIGH,
-};
+	/** Audio only — video uses {@link resolveExportVideoBitrate}. */
+	const audioQualityMap = {
+		low: QUALITY_LOW,
+		medium: QUALITY_MEDIUM,
+		high: QUALITY_HIGH,
+		very_high: QUALITY_VERY_HIGH,
+	};
 
 export type SceneExporterEvents = {
 	progress: [progress: number];
-	complete: [buffer: ArrayBuffer];
+	complete: [artifact: ExportArtifact];
 	error: [error: Error];
 	cancelled: [];
 };
@@ -116,6 +158,8 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 	private quality: ExportQuality;
 	private shouldIncludeAudio: boolean;
 	private audioBuffer?: AudioBuffer;
+	private suggestedName: string;
+	private mimeType: string;
 
 	private isCancelled = false;
 
@@ -128,6 +172,7 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 		quality,
 		shouldIncludeAudio,
 		audioBuffer,
+		suggestedName,
 	}: ExportParams) {
 		super();
 		this.renderer = new CanvasRenderer({
@@ -141,6 +186,10 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 		this.quality = quality;
 		this.shouldIncludeAudio = shouldIncludeAudio ?? false;
 		this.audioBuffer = audioBuffer;
+		this.mimeType = getExportMimeType({ format });
+		this.suggestedName =
+			suggestedName?.trim() ||
+			`export${format === "webm" ? ".webm" : ".mp4"}`;
 	}
 
 	cancel(): void {
@@ -151,16 +200,21 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 		rootNode,
 	}: {
 		rootNode: RootNode;
-	}): Promise<ArrayBuffer | null> {
+	}): Promise<ExportArtifact | null> {
 		// Lock shared threeCompositor to project size so preview quality cannot
 		// resize the CanvasSource canvas mid-encode (1080→540).
 		threeCompositor.setExportSizeLock({
 			width: this.renderer.width,
 			height: this.renderer.height,
 		});
+		videoCache.setExportPrefetchDepth(EXPORT_VIDEO_PREFETCH_DEPTH);
+		videoCache.setExportFrame(0);
 		try {
 			return await this.exportLocked({ rootNode });
 		} finally {
+			videoCache.setExportFrame(null);
+			videoCache.setExportPrefetchDepth(1);
+			videoCache.releaseAllIdleStreams();
 			threeCompositor.setExportSizeLock(null);
 		}
 	}
@@ -169,7 +223,7 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 		rootNode,
 	}: {
 		rootNode: RootNode;
-	}): Promise<ArrayBuffer | null> {
+	}): Promise<ExportArtifact | null> {
 		const fps = this.renderer.fps;
 		const fpsFloat = frameRateToFloat(fps);
 		const ticksPerFrame = Math.round(
@@ -183,19 +237,39 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 			frameCount,
 		};
 
-		// One software retry when the preferred encoder rejects the first add
-		// before any frame is accepted. Later failures are not retried.
-		const preferred = await this.exportAttempt({
-			...attempt,
-			hardwareEncode: true,
+		const videoBitrate = resolveExportVideoBitrate({
+			width: this.renderer.width,
+			height: this.renderer.height,
+			quality: this.quality,
 		});
-		if (preferred !== SOFTWARE_ENCODE_FALLBACK) return preferred;
+		const encodePath = await resolveExportEncodePath({
+			format: this.format,
+			width: this.renderer.width,
+			height: this.renderer.height,
+			bitrate: videoBitrate,
+			fpsFloat,
+		});
+		console.info("[export encode path]", {
+			requestedBitrate: videoBitrate,
+			width: this.renderer.width,
+			height: this.renderer.height,
+			quality: this.quality,
+			...encodePath,
+		});
 
-		const software = await this.exportAttempt({
-			...attempt,
-			hardwareEncode: false,
-		});
-		return software === SOFTWARE_ENCODE_FALLBACK ? null : software;
+		try {
+			return await this.exportAttempt({
+				...attempt,
+				encodePath,
+				videoBitrate,
+			});
+		} catch (error) {
+			if (error instanceof DOMException && error.name === "AbortError") {
+				this.emit("cancelled");
+				return null;
+			}
+			throw error;
+		}
 	}
 
 	private async exportAttempt({
@@ -203,38 +277,75 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 		fpsFloat,
 		ticksPerFrame,
 		frameCount,
-		hardwareEncode,
+		encodePath,
+		videoBitrate,
+		skipSavePicker = false,
 	}: {
 		rootNode: RootNode;
 		fpsFloat: number;
 		ticksPerFrame: number;
 		frameCount: number;
-		hardwareEncode: boolean;
-	}): Promise<ArrayBuffer | null | typeof SOFTWARE_ENCODE_FALLBACK> {
+		encodePath: ExportEncodePath;
+		videoBitrate: number;
+		skipSavePicker?: boolean;
+	}): Promise<ExportArtifact | null> {
 		const outputFormat =
 			this.format === "webm" ? new WebMOutputFormat() : new Mp4OutputFormat();
 
-		const output = new Output({
-			format: outputFormat,
-			target: new BufferTarget(),
+		const session = await createExportOutputSession({
+			suggestedName: this.suggestedName,
+			mimeType: this.mimeType,
+			skipSavePicker,
 		});
 
-		const videoCodec = this.format === "webm" ? "vp9" : "avc";
-		const videoBitrate = qualityMap[this.quality];
-		const profiler = new ExportProfiler({ hardwareEncode });
-		profiler.beginExport();
+		const output = new Output({
+			format: outputFormat,
+			target: session.target,
+		});
 
-		const videoConfig = hardwareEncode
-			? buildPreferredExportVideoConfig({
-					codec: videoCodec,
-					bitrate: videoBitrate,
-					fpsFloat,
-				})
-			: buildSoftwareExportVideoConfig({
-					codec: videoCodec,
-					bitrate: videoBitrate,
-					fpsFloat,
-				});
+		const useHardware =
+			encodePath.hardwareAcceleration === "prefer-hardware";
+		const profiler = new ExportProfiler({
+			hardwareEncode: useHardware,
+		});
+		profiler.beginExport();
+		const memorySampler = createExportMemorySampler();
+		memorySampler.sample(0);
+		let encodedBits = 0;
+		const finishDiagnostics = (summary: ExportPerfSummary) => {
+			const durationSec = summary.frameCount / fpsFloat;
+			const actualBitrate =
+				durationSec > 0 ? Math.round(encodedBits / durationSec) : 0;
+			console.info("[export encode result]", {
+				requestedBitrate: videoBitrate,
+				actualBitrate,
+				durationSec,
+				codec: encodePath.codec,
+				hardwareAcceleration: encodePath.hardwareAcceleration,
+			});
+			dumpExportPerfSummary(summary);
+			dumpExportMemorySummary(memorySampler.finish(summary.frameCount));
+		};
+		const streamIdleFrames = Math.ceil(EXPORT_STREAM_IDLE_SECONDS * fpsFloat);
+
+		const videoConfig = buildExportVideoConfig({
+			codec: encodePath.codec,
+			bitrate: videoBitrate,
+			hardwareAcceleration: encodePath.hardwareAcceleration,
+		});
+		videoConfig.onEncoderConfig = (config) => {
+			console.info("[export encode]", {
+				requestedBitrate: videoBitrate,
+				width: this.renderer.width,
+				height: this.renderer.height,
+				quality: this.quality,
+				encodePath,
+				encoder: config,
+			});
+		};
+		videoConfig.onEncodedPacket = (packet) => {
+			encodedBits += packet.byteLength * 8;
+		};
 
 		const videoSource = new CanvasSource(
 			this.renderer.getOutputCanvas(),
@@ -243,9 +354,6 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 
 		let lastEmitMs = 0;
 		let lastEmitRatio = -1;
-		// Frames whose add() promise resolved. Stays 0 until the first success,
-		// which is what gates the single software retry.
-		let acceptedFrames = 0;
 
 		output.addVideoTrack(videoSource, { frameRate: fpsFloat });
 
@@ -265,7 +373,7 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 
 			audioSource = new AudioBufferSource({
 				codec: audioCodec,
-				bitrate: qualityMap[this.quality],
+				bitrate: audioQualityMap[this.quality],
 			});
 			output.addAudioTrack(audioSource);
 		}
@@ -274,7 +382,8 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 			await output.start();
 		} catch (error) {
 			await cancelOutputQuietly(output);
-			dumpExportPerfSummary(
+			await session.abort();
+			finishDiagnostics(
 				profiler.endExport({ frameCount: 0, cancelled: this.isCancelled }),
 			);
 			throw error;
@@ -286,7 +395,8 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 				audioSource.close();
 			} catch (error) {
 				await cancelOutputQuietly(output);
-				dumpExportPerfSummary(
+				await session.abort();
+				finishDiagnostics(
 					profiler.endExport({ frameCount: 0, cancelled: this.isCancelled }),
 				);
 				throw error;
@@ -301,29 +411,20 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 			error: unknown;
 			reportedFrames: number;
 			extra: InflightEncode | null;
-		}): Promise<ArrayBuffer | null | typeof SOFTWARE_ENCODE_FALLBACK> => {
+		}): Promise<ExportArtifact | null> => {
 			if (extra) await extra.done;
 			if (this.isCancelled) {
 				await cancelOutputQuietly(output);
-				dumpExportPerfSummary(
+				await session.abort();
+				finishDiagnostics(
 					profiler.endExport({ frameCount: reportedFrames, cancelled: true }),
 				);
 				this.emit("cancelled");
 				return null;
 			}
 			await cancelOutputQuietly(output);
-			// Config/encode errors surface on the first add (often after await of
-			// isConfigSupported). Retry only before any add has resolved.
-			if (hardwareEncode && acceptedFrames === 0) {
-				dumpExportPerfSummary(
-					profiler.endExport({
-						frameCount: reportedFrames,
-						cancelled: false,
-					}),
-				);
-				return SOFTWARE_ENCODE_FALLBACK;
-			}
-			dumpExportPerfSummary(
+			await session.abort();
+			finishDiagnostics(
 				profiler.endExport({ frameCount: reportedFrames, cancelled: false }),
 			);
 			this.emit("error", asExportError(error));
@@ -341,7 +442,8 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 			if (this.isCancelled) {
 				if (inflight) await inflight.done;
 				await cancelOutputQuietly(output);
-				dumpExportPerfSummary(
+				await session.abort();
+				finishDiagnostics(
 					profiler.endExport({ frameCount: i, cancelled: true }),
 				);
 				this.emit("cancelled");
@@ -349,6 +451,7 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 			}
 
 			profiler.beginFrame(i);
+			videoCache.setExportFrame(i);
 			const c0 = performance.now();
 			try {
 				await this.renderer.render({
@@ -359,7 +462,8 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 			} catch (error) {
 				if (inflight) await inflight.done;
 				await cancelOutputQuietly(output);
-				dumpExportPerfSummary(
+				await session.abort();
+				finishDiagnostics(
 					profiler.endExport({ frameCount: i, cancelled: this.isCancelled }),
 				);
 				throw error;
@@ -384,10 +488,7 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 				// Sync capture of frame i happens before this promise yields.
 				addPromise = videoSource.add(timeSeconds, 1 / fpsFloat);
 			} catch (error) {
-				if (inflight) {
-					await inflight.done;
-					if (!inflight.failure()) acceptedFrames += 1;
-				}
+				if (inflight) await inflight.done;
 				return failEncode({ error, reportedFrames: i, extra: null });
 			}
 
@@ -404,10 +505,14 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 					});
 				}
 				profiler.markPhase("encodeWait", performance.now() - w0);
-				acceptedFrames += 1;
 			}
 			inflight = tracked;
 			profiler.endFrame();
+			videoCache.releaseIdleStreams({
+				currentFrame: i,
+				idleFrames: streamIdleFrames,
+			});
+			memorySampler.maybeSample(i);
 
 			const nowMs = performance.now();
 			if (
@@ -428,7 +533,8 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 		if (this.isCancelled) {
 			if (inflight) await inflight.done;
 			await cancelOutputQuietly(output);
-			dumpExportPerfSummary(
+			await session.abort();
+			finishDiagnostics(
 				profiler.endExport({ frameCount, cancelled: true }),
 			);
 			this.emit("cancelled");
@@ -453,15 +559,15 @@ export class SceneExporter extends EventEmitter<SceneExporterEvents> {
 		await output.finalize();
 		this.emit("progress", 1);
 
-		dumpExportPerfSummary(profiler.endExport({ frameCount, cancelled: false }));
+		finishDiagnostics(profiler.endExport({ frameCount, cancelled: false }));
 
-		const buffer = output.target.buffer;
-		if (!buffer) {
+		const artifact = await session.finish();
+		if (!artifact.alreadySaved && !artifact.blob) {
 			this.emit("error", new Error("Failed to export video"));
 			return null;
 		}
 
-		this.emit("complete", buffer);
-		return buffer;
+		this.emit("complete", artifact);
+		return artifact;
 	}
 }

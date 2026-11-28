@@ -210,6 +210,7 @@ export class RendererManager {
 				quality,
 				shouldIncludeAudio: !!includeAudio,
 				audioBuffer: audioBuffer || undefined,
+				suggestedName: `${activeProject.metadata.name || "export"}.${format === "webm" ? "webm" : "mp4"}`,
 			});
 
 			exporter.on("progress", (progress) => {
@@ -227,23 +228,33 @@ export class RendererManager {
 				}
 			};
 
+			exporter.on("cancelled", () => {
+				cancelled = true;
+			});
+
 			const cancelInterval = setInterval(checkCancel, 100);
 
 			try {
-				const buffer = await exporter.export({ rootNode: scene });
+				const artifact = await exporter.export({ rootNode: scene });
 				clearInterval(cancelInterval);
 
 				if (cancelled) {
 					return { success: false, cancelled: true };
 				}
 
-				if (!buffer) {
-					return { success: false, error: "Export failed to produce buffer" };
+				if (!artifact) {
+					return { success: false, error: "Export failed to produce output" };
+				}
+
+				if (!artifact.alreadySaved && !artifact.blob) {
+					return { success: false, error: "Export failed to produce file" };
 				}
 
 				return {
 					success: true,
-					buffer,
+					blob: artifact.blob ?? undefined,
+					alreadySaved: artifact.alreadySaved,
+					release: artifact.release,
 				};
 			} finally {
 				clearInterval(cancelInterval);

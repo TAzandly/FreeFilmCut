@@ -12,6 +12,12 @@ export * from "./zoom-utils";
 export * from "./ruler-utils";
 export * from "./pixel-utils";
 
+/**
+ * Timeline / export length from visible content only.
+ *
+ * Matches scene-builder: hidden tracks and hidden visual elements are not
+ * drawn, so they must not extend the ruler or the export frame count.
+ */
 export function calculateTotalDuration({
 	tracks,
 }: {
@@ -22,7 +28,9 @@ export function calculateTotalDuration({
 
 	let maxEnd: MediaTime = ZERO_MEDIA_TIME;
 	for (const track of orderedTracks) {
+		if ("hidden" in track && track.hidden) continue;
 		for (const element of track.elements) {
+			if ("hidden" in element && element.hidden) continue;
 			const elementEnd = addMediaTime({
 				a: element.startTime,
 				b: element.duration,

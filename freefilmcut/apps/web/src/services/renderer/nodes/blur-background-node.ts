@@ -3,6 +3,8 @@ import type { CutTransitionBinding } from "../cut-transition";
 import { BaseNode } from "./base-node";
 
 export type BlurBackgroundNodeParams = {
+	/** Timeline element id — used as videoCache streamKey when media is video. */
+	elementId?: string;
 	mediaId: string;
 	url: string;
 	file: File;

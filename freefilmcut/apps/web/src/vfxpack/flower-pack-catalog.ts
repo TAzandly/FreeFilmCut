@@ -958,6 +958,11 @@ async function loadFromStringIndex(
 	return out;
 }
 
+/** True after a successful catalog load (or builtin fallback) has been cached. */
+export function isFlowerPackCatalogLoaded(): boolean {
+	return _cache != null;
+}
+
 /** Load /flower/index.json (once). Falls back to built-in FLOWER_PRESETS. */
 export async function loadFlowerPackCatalog(): Promise<LoadedFlowerPackPreset[]> {
 	if (_cache) return _cache;

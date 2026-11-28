@@ -1,7 +1,7 @@
 # Browser Export Speed — Design
 
 **Date:** 2026-11-19  
-**Status:** Implemented on feature/browser-export-speed (Tasks 1–3); Phase 0 baseline + acceptance measurement pending human Chrome export with `window.__exportPerf=true`  
+**Status:** Implemented on main (Tasks 1–3 + Phase 3 Tasks 4–6: prefetch depth 3, flower/pack seek short-circuit, static-frame reuse default on). Acceptance: re-measure with `window.__exportPerf=true` on the ~90s / long flower-text project.  
 **Scope:** Browser NLE only (no Electron/ffmpeg native encode in this cycle)  
 **Approach:** A — in-place pipeline + hardware encode preference + avoid redundant work
 
@@ -148,9 +148,19 @@ Do not start Phase 3 items that Phase 0 shows are already &lt;10% of frame time.
 
 ## Implementation notes
 
-Landed on `feature/browser-export-speed` (commit themes):
+Landed on `main` (Tasks 1–6):
 
 - **ExportProfiler + progress throttle** — `export-perf` diagnostics spans and summary dump; progress emits capped at ~100 ms / 1% (always 0 and 1).
 - **SceneExporter instrumentation + prefer-hardware config** — Phase 0 per-frame phase spans; `CanvasSource` uses `hardwareAcceleration: "prefer-hardware"`, `latencyMode: "quality"`, `keyFrameInterval` ~2 s, with silent SW fallback.
 - **Depth-1 render/encode overlap + software fallback** — at most one in-flight `add()`; render `i+1` while encode `i` runs; HW recreate on failure.
-- **Tasks 4–6 gated/skipped** — `ensureInitialized` trim, flower short-circuit, prefetch depth, static-frame reuse deferred until Phase 0 numbers justify them.
+- **Phase 3 Task 4** — `videoCache.setExportPrefetchDepth(3)` around export; `PrefetchQueue` replaces single `nextFrame`.
+- **Phase 3 Task 5** — `rootHasHtmlVideo` skips `awaitPackVideoSeeks` for gif/seq-only packs; skip `loadFlowerPackCatalog` await when catalog already cached.
+- **Phase 3 Task 6** — `frameDescriptorIsStatic` / static-frame reuse default **on** for export (`waitForFlowerText`); disable with `window.__exportReuseStaticFrames = false`.
+
+### Re-measure (acceptance)
+
+1. Refresh the editor after pulling these changes.
+2. Console: `window.__exportPerf = true`
+3. Export the same ~90s / long project (same resolution/quality).
+4. Copy the `export perf` summary (`totalMs`, `frameCount`, mean `composite` / `encodeWait`, `hardwareEncode`).
+5. Expect lower wall time especially on still+static-text segments; video+animated flower still pays per-frame composite.

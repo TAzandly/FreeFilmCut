@@ -190,7 +190,10 @@ import {
 	looksLikeFontUrlOrPackPath,
 } from "@/vfxpack/timeline-flower-text";
 import { bumpFlowerTextFrameEpoch } from "@/vfxpack/flower-text-epoch";
-import { loadFlowerPackCatalog } from "@/vfxpack/flower-pack-catalog";
+import {
+	isFlowerPackCatalogLoaded,
+	loadFlowerPackCatalog,
+} from "@/vfxpack/flower-pack-catalog";
 import type { LoadedVfxPack } from "@/vfxpack/types";
 import {
 	UI_CAMERA_LAYER,
@@ -461,6 +464,9 @@ class ThreeCompositor {
 	/** 4x MSAA beauty target. Compose targets stay single-sample so below-input copy still works. */
 	private msaaRT: THREE.WebGLRenderTarget | null = null;
 	private msaaUnavailable = false;
+	/** Bumped per composed frame; drives lazy-target idle release. */
+	private composeFrameIndex = 0;
+	private lazyTargetLastUse = new Map<LazyComposeTarget, number>();
 	private clearScratch = new THREE.Color();
 	/** Save/restore around text RT / pack PP so video layers keep full viewport. */
 	private viewportScratch = new THREE.Vector4();
@@ -723,6 +729,7 @@ class ThreeCompositor {
 
 		this.clearLayerMeshes();
 
+		this.composeFrameIndex += 1;
 		const framePackIds = new Set<string>();
 		this.lastFrameFlowerTextIds = new Set<string>();
 		let z = 0;
@@ -821,8 +828,8 @@ class ThreeCompositor {
 			if (item.type === "transition") {
 				framePackIds.add(item.packId);
 				const transT0 = perfMarks ? performance.now() : 0;
-				const fromRT = this.transitionFromRT;
-				const toRT = this.transitionToRT;
+				const fromRT = this.ensureLazyComposeTarget("transitionFromRT");
+				const toRT = this.ensureLazyComposeTarget("transitionToRT");
 				const texFrom = fromRT
 					? await this.renderTransitionSide({
 							side: item.from,
@@ -930,6 +937,7 @@ class ThreeCompositor {
 		}
 
 		this.lastFramePackIds = framePackIds;
+		this.releaseIdleLazyTargets();
 
 		/**
 		 * Three spans, not one. This region used to be reported as a single
@@ -1126,47 +1134,99 @@ class ThreeCompositor {
 		}
 		this.packComposers.clear();
 
-		const opts: THREE.RenderTargetOptions = {
-			minFilter: THREE.LinearFilter,
-			magFilter: THREE.LinearFilter,
-			format: THREE.RGBAFormat,
-			// Match editor Texture FX: HalfFloat through compose so soft bloom
-			// is not quantized before present. Final canvas is still 8-bit.
-			type: THREE.HalfFloatType,
-			depthBuffer: true,
-			stencilBuffer: true,
-		};
-		const makeRT = (
-			withDepth: boolean,
-			type: THREE.TextureDataType = THREE.HalfFloatType,
-		) => {
-			const rt = new THREE.WebGLRenderTarget(w, h, {
-				...opts,
-				type,
-				depthBuffer: withDepth,
-			});
-			// Keep sRGB so MeshBasic present matches video.
-			// Do NOT mutate colorSpace/flipY later - that can invalidate sampling.
-			rt.texture.colorSpace = THREE.SRGBColorSpace;
-			rt.texture.flipY = false;
-			rt.texture.generateMipmaps = false;
-			return rt;
-		};
-		this.accumRT = makeRT(true);
-		this.belowSourceRT = makeRT(false);
-		this.mediaOnlyRT = makeRT(true);
-		// 8-bit sRGB like the canvas frames packs sampled before; depth for 3D clip-anim packs.
-		this.transitionFromRT = makeRT(true, THREE.UnsignedByteType);
-		this.transitionToRT = makeRT(true, THREE.UnsignedByteType);
-		// Optional RGBA8 fallback only; preferred uInput path is RT blit (HalfFloat).
-		const fb = new THREE.FramebufferTexture(w, h);
-		fb.colorSpace = THREE.SRGBColorSpace;
-		fb.minFilter = THREE.LinearFilter;
-		fb.magFilter = THREE.LinearFilter;
-		fb.generateMipmaps = false;
-		this.belowFbTex = fb;
+		this.accumRT = makeComposeRT(w, h, true);
+		this.belowSourceRT = makeComposeRT(w, h, false);
+		// mediaOnly / transition sides / FramebufferTexture fallback are
+		// allocated on first use (ensureLazyComposeTarget, snapshotBelowSource).
+		this.lazyTargetLastUse.clear();
 		// Blit/present were disposed above with the old RTs.
 		this.ensureBlitPass();
+	}
+
+	/**
+	 * Same format/size as the eager compose targets; only allocation time
+	 * differs. Stamps the use so export can drop targets idle for a while.
+	 */
+	private ensureLazyComposeTarget(
+		key: LazyComposeTarget,
+	): THREE.WebGLRenderTarget | null {
+		const accumRT = this.accumRT;
+		if (!accumRT) return null;
+		this.lazyTargetLastUse.set(key, this.composeFrameIndex);
+		const existing = this[key];
+		if (
+			existing &&
+			existing.width === accumRT.width &&
+			existing.height === accumRT.height
+		) {
+			return existing;
+		}
+		existing?.dispose();
+		const spec = LAZY_COMPOSE_TARGET_SPECS[key];
+		const rt = makeComposeRT(
+			accumRT.width,
+			accumRT.height,
+			spec.depth,
+			spec.type,
+		);
+		this[key] = rt;
+		return rt;
+	}
+
+	/** Export only: free lazy compose targets not used for a while. */
+	private releaseIdleLazyTargets() {
+		if (!this.exportSizeLock) return;
+		for (const key of LAZY_COMPOSE_TARGET_KEYS) {
+			const rt = this[key];
+			if (!rt) continue;
+			const lastUse = this.lazyTargetLastUse.get(key) ?? -Infinity;
+			if (this.composeFrameIndex - lastUse <= LAZY_RT_IDLE_FRAMES) continue;
+			rt.dispose();
+			this[key] = null;
+			this.lazyTargetLastUse.delete(key);
+		}
+	}
+
+	/** Allocated GPU targets with estimated bytes (export memory telemetry). */
+	getMemoryStats(): {
+		rtCount: number;
+		rtBytes: number;
+		packComposers: number;
+		textureCacheEntries: number;
+		flowerTextScenes: number;
+		glTextures: number;
+		glGeometries: number;
+	} {
+		const targets = [
+			this.accumRT,
+			this.belowSourceRT,
+			this.mediaOnlyRT,
+			this.transitionFromRT,
+			this.transitionToRT,
+			this.inputFlipFromRT,
+			this.inputFlipToRT,
+			this.inputFlipBelowRT,
+			this.stickerRT,
+			this.textLayerRT,
+			this.msaaRT,
+		].filter((rt): rt is THREE.WebGLRenderTarget => rt != null);
+		let rtBytes = targets.reduce((sum, rt) => sum + estimateRenderTargetBytes(rt), 0);
+		let rtCount = targets.length;
+		if (this.belowFbTex) {
+			const image = this.belowFbTex.image as { width?: number; height?: number };
+			rtBytes += (image.width ?? 0) * (image.height ?? 0) * 4;
+			rtCount += 1;
+		}
+		const memory = this.renderer?.info.memory;
+		return {
+			rtCount,
+			rtBytes,
+			packComposers: this.packComposers.size,
+			textureCacheEntries: this.cache.size,
+			flowerTextScenes: this.flowerTextScenes.size,
+			glTextures: memory?.textures ?? 0,
+			glGeometries: memory?.geometries ?? 0,
+		};
 	}
 
 	private ensureBlitPass() {
@@ -1552,7 +1612,6 @@ class ThreeCompositor {
 	private snapshotBelowSource(): THREE.Texture | null {
 		const renderer = this.renderer;
 		const accumRT = this.accumRT;
-		const belowFbTex = this.belowFbTex;
 		const belowSourceRT = this.belowSourceRT;
 		if (!renderer || !accumRT) return null;
 
@@ -1572,13 +1631,24 @@ class ThreeCompositor {
 
 		// Last resort: RGBA8 FramebufferTexture (quantizes; avoid for bloom).
 		renderer.setRenderTarget(accumRT);
-		if (belowFbTex) {
-			renderer.copyFramebufferToTexture(belowFbTex);
-			renderer.initTexture(belowFbTex);
-			this.lastBelowTexture = belowFbTex;
-			return belowFbTex;
+		let belowFbTex = this.belowFbTex;
+		if (
+			!belowFbTex ||
+			(belowFbTex.image as { width?: number }).width !== accumRT.width ||
+			(belowFbTex.image as { height?: number }).height !== accumRT.height
+		) {
+			belowFbTex?.dispose();
+			belowFbTex = new THREE.FramebufferTexture(accumRT.width, accumRT.height);
+			belowFbTex.colorSpace = THREE.SRGBColorSpace;
+			belowFbTex.minFilter = THREE.LinearFilter;
+			belowFbTex.magFilter = THREE.LinearFilter;
+			belowFbTex.generateMipmaps = false;
+			this.belowFbTex = belowFbTex;
 		}
-		return null;
+		renderer.copyFramebufferToTexture(belowFbTex);
+		renderer.initTexture(belowFbTex);
+		this.lastBelowTexture = belowFbTex;
+		return belowFbTex;
 	}
 
 	/** One-shot proof that below input has non-zero pixels (dev console). */
@@ -1831,8 +1901,9 @@ class ThreeCompositor {
 		const renderer = this.renderer;
 		const scene = this.scene;
 		const camera = this.camera;
-		const mediaOnlyRT = this.mediaOnlyRT;
-		if (!renderer || !scene || !camera || !mediaOnlyRT) return null;
+		if (!renderer || !scene || !camera) return null;
+		const mediaOnlyRT = this.ensureLazyComposeTarget("mediaOnlyRT");
+		if (!mediaOnlyRT) return null;
 
 		this.clearLayerMeshes();
 		this.addLayerMesh(item, z, null);
@@ -2979,7 +3050,7 @@ class ThreeCompositor {
 					let sourcePack =
 						getPackRegistrySnapshot().packs.find((e) => e.id === srcId) ||
 						null;
-					if (!sourcePack) {
+					if (!sourcePack && !isFlowerPackCatalogLoaded()) {
 						try {
 							await loadFlowerPackCatalog();
 						} catch {
@@ -3036,6 +3107,7 @@ class ThreeCompositor {
 				// Flower Effects art-text packs register during catalog load; await if raced.
 				if (
 					!sourcePack &&
+					!isFlowerPackCatalogLoaded() &&
 					tplPackId &&
 					mediaPlayers &&
 					mediaPlayers.length
@@ -4342,6 +4414,66 @@ function applyQuadTransform(
  * the compositor. VideoTexture self-updates in the renderer and ImageBitmap is
  * immutable, so neither should be forced through a full upload each frame.
  */
+type LazyComposeTarget = "mediaOnlyRT" | "transitionFromRT" | "transitionToRT";
+
+const LAZY_COMPOSE_TARGET_SPECS: Record<
+	LazyComposeTarget,
+	{ depth: boolean; type: THREE.TextureDataType }
+> = {
+	mediaOnlyRT: { depth: true, type: THREE.HalfFloatType },
+	// 8-bit sRGB like the canvas frames packs sampled before; depth for 3D clip-anim packs.
+	transitionFromRT: { depth: true, type: THREE.UnsignedByteType },
+	transitionToRT: { depth: true, type: THREE.UnsignedByteType },
+};
+
+const LAZY_COMPOSE_TARGET_KEYS = Object.keys(
+	LAZY_COMPOSE_TARGET_SPECS,
+) as LazyComposeTarget[];
+
+/** Composed frames a lazy target may sit unused during export before release. */
+const LAZY_RT_IDLE_FRAMES = 90;
+
+function makeComposeRT(
+	width: number,
+	height: number,
+	withDepth: boolean,
+	// Match editor Texture FX: HalfFloat through compose so soft bloom
+	// is not quantized before present. Final canvas is still 8-bit.
+	type: THREE.TextureDataType = THREE.HalfFloatType,
+): THREE.WebGLRenderTarget {
+	const rt = new THREE.WebGLRenderTarget(width, height, {
+		minFilter: THREE.LinearFilter,
+		magFilter: THREE.LinearFilter,
+		format: THREE.RGBAFormat,
+		type,
+		depthBuffer: withDepth,
+		stencilBuffer: true,
+	});
+	// Keep sRGB so MeshBasic present matches video.
+	// Do NOT mutate colorSpace/flipY later - that can invalidate sampling.
+	rt.texture.colorSpace = THREE.SRGBColorSpace;
+	rt.texture.flipY = false;
+	rt.texture.generateMipmaps = false;
+	return rt;
+}
+
+function bytesPerPixel(type: THREE.TextureDataType): number {
+	if (type === THREE.HalfFloatType) return 8;
+	if (type === THREE.FloatType) return 16;
+	return 4;
+}
+
+/** Color (+ MSAA resolve) and depth/stencil storage estimate. */
+function estimateRenderTargetBytes(rt: THREE.WebGLRenderTarget): number {
+	const pixels = rt.width * rt.height;
+	const samples = Math.max(1, rt.samples || 0);
+	const colorPixel = bytesPerPixel(rt.texture.type);
+	let bytes = pixels * colorPixel * samples;
+	if (samples > 1) bytes += pixels * colorPixel;
+	if (rt.depthBuffer) bytes += pixels * 4 * samples;
+	return bytes;
+}
+
 function isMutatedCanvasSource(source: CanvasImageSource | null): boolean {
 	if (!source) return false;
 	if (

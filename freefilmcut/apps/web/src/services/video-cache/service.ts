@@ -10,13 +10,26 @@ import {
 	isRenderPerfEnabled,
 	recordSpan,
 } from "@/diagnostics/render-perf";
+import {
+	createPrefetchQueue,
+	prefetchQueueClear,
+	prefetchQueueHasRoom,
+	prefetchQueuePeek,
+	prefetchQueuePush,
+	prefetchQueueShift,
+	prefetchQueueLength,
+	setPrefetchQueueDepth,
+	type PrefetchQueue,
+} from "./prefetch-queue";
+import { selectIdleStreamKeys } from "./idle-streams";
 
 interface VideoSinkData {
 	input: Input;
 	sink: CanvasSink;
 	iterator: AsyncGenerator<WrappedCanvas, void, unknown> | null;
 	currentFrame: WrappedCanvas | null;
-	nextFrame: WrappedCanvas | null;
+	/** Forward-prefetch buffer; depth 1 for preview, raised during export. */
+	prefetchQueue: PrefetchQueue<WrappedCanvas>;
 	lastTime: number;
 	prefetching: boolean;
 	prefetchPromise: Promise<void> | null;
@@ -68,6 +81,105 @@ export class VideoCache {
 	 * cancelling each other with a stale frame.
 	 */
 	private inflightChase = new Map<string, Promise<WrappedCanvas | null>>();
+	/** Forward prefetch depth applied to new sinks and existing queues. Default 1. */
+	private exportPrefetchDepth = 1;
+	/** Export frame being rendered; null outside export. */
+	private exportFrame: number | null = null;
+	/** Last export frame that read each stream (export only). */
+	private lastUsedExportFrame = new Map<string, number>();
+
+	/**
+	 * Export raises this to 3–4 so forward iteration stays ahead of the encode loop.
+	 * Preview / scrub should leave it at 1. Always reset in a `finally`.
+	 */
+	setExportPrefetchDepth(depth: number): void {
+		this.exportPrefetchDepth = Math.max(1, Math.floor(depth));
+		for (const sinkData of this.sinks.values()) {
+			setPrefetchQueueDepth(sinkData.prefetchQueue, this.exportPrefetchDepth);
+		}
+	}
+
+	getExportPrefetchDepth(): number {
+		return this.exportPrefetchDepth;
+	}
+
+	/**
+	 * Export calls this before rendering each frame so reads are stamped with
+	 * the frame index. Streams already open when tracking starts count as used
+	 * at that frame, so unused preview decoders age out too. Pass null to stop.
+	 */
+	setExportFrame(frameIndex: number | null): void {
+		if (frameIndex === null) {
+			this.exportFrame = null;
+			this.lastUsedExportFrame.clear();
+			return;
+		}
+		if (this.exportFrame === null) {
+			for (const key of this.sinks.keys()) {
+				this.lastUsedExportFrame.set(key, frameIndex);
+			}
+		}
+		this.exportFrame = frameIndex;
+	}
+
+	/** Close streams no export frame has read for more than `idleFrames`. */
+	releaseIdleStreams({
+		currentFrame,
+		idleFrames,
+	}: {
+		currentFrame: number;
+		idleFrames: number;
+	}): string[] {
+		const released = selectIdleStreamKeys({
+			lastUsedFrame: this.lastUsedExportFrame,
+			currentFrame,
+			idleFrames,
+			busyKeys: this.busyStreamKeys(),
+		});
+		for (const key of released) {
+			this.clearStream({ key });
+		}
+		return released;
+	}
+
+	/** Close one `mediaId#streamKey` decoder (single-use readers). */
+	releaseStream({
+		mediaId,
+		streamKey,
+	}: {
+		mediaId: string;
+		streamKey: string;
+	}): void {
+		this.clearStream({ key: `${mediaId}#${streamKey}` });
+	}
+
+	/** Close every stream without a decode in flight (end of export). */
+	releaseAllIdleStreams(): void {
+		const busy = this.busyStreamKeys();
+		for (const key of [...this.sinks.keys()]) {
+			if (!busy.has(key)) this.clearStream({ key });
+		}
+	}
+
+	private busyStreamKeys(): Set<string> {
+		return new Set([...this.inflightChase.keys(), ...this.initPromises.keys()]);
+	}
+
+	getStreamStats(): {
+		count: number;
+		keys: string[];
+		prefetchedFrames: number;
+	} {
+		let prefetchedFrames = 0;
+		for (const sinkData of this.sinks.values()) {
+			prefetchedFrames += prefetchQueueLength(sinkData.prefetchQueue);
+		}
+		return {
+			count: this.sinks.size,
+			keys: [...this.sinks.keys()],
+			prefetchedFrames,
+		};
+	}
 
 	/**
 	 * `streamKey` opens an independent decoder for the same media. Two readers
@@ -86,6 +198,9 @@ export class VideoCache {
 		streamKey?: string;
 	}): Promise<WrappedCanvas | null> {
 		const key = streamKey ? `${mediaId}#${streamKey}` : mediaId;
+		if (this.exportFrame !== null) {
+			this.lastUsedExportFrame.set(key, this.exportFrame);
+		}
 		await this.ensureSink({ mediaId: key, file });
 
 		const sinkData = this.sinks.get(key);
@@ -152,20 +267,14 @@ export class VideoCache {
 		sinkData: VideoSinkData;
 		time: number;
 	}): Promise<WrappedCanvas | null> {
-		if (sinkData.nextFrame && sinkData.nextFrame.timestamp <= time) {
-			sinkData.currentFrame = sinkData.nextFrame;
-			sinkData.nextFrame = null;
-			this.startPrefetch({ sinkData });
-		}
+		this.consumePrefetchUpTo({ sinkData, time });
 
 		if (
 			sinkData.currentFrame &&
 			this.isFrameValid({ frame: sinkData.currentFrame, time })
 		) {
 			if (isRenderPerfEnabled()) incrementCounter({ name: "vcache:pathHit" });
-			if (!sinkData.nextFrame && !sinkData.prefetching) {
-				this.startPrefetch({ sinkData });
-			}
+			this.startPrefetch({ sinkData });
 			return sinkData.currentFrame;
 		}
 
@@ -185,9 +294,7 @@ export class VideoCache {
 				});
 			}
 			if (frame) {
-				if (!sinkData.nextFrame && !sinkData.prefetching) {
-					this.startPrefetch({ sinkData });
-				}
+				this.startPrefetch({ sinkData });
 				return frame;
 			}
 			iterateMissed = true;
@@ -208,10 +315,26 @@ export class VideoCache {
 			});
 			incrementCounter({ name: "vcache:seekCount" });
 		}
-		if (frame && !sinkData.nextFrame && !sinkData.prefetching) {
+		if (frame) {
 			this.startPrefetch({ sinkData });
 		}
 		return frame;
+	}
+
+	/** Promote queued frames whose timestamp is already at/before `time`. */
+	private consumePrefetchUpTo({
+		sinkData,
+		time,
+	}: {
+		sinkData: VideoSinkData;
+		time: number;
+	}): void {
+		while (true) {
+			const next = prefetchQueuePeek(sinkData.prefetchQueue);
+			if (!next || next.timestamp > time) break;
+			const shifted = prefetchQueueShift(sinkData.prefetchQueue);
+			if (shifted) sinkData.currentFrame = shifted;
+		}
 	}
 
 	private isFrameValid({
@@ -239,13 +362,10 @@ export class VideoCache {
 					await sinkData.prefetchPromise;
 				}
 
-				// Check if the nextFrame (which might have just arrived) is what we need
-				if (
-					sinkData.nextFrame &&
-					sinkData.nextFrame.timestamp <= targetTime + 0.05 // Tolerance
-				) {
-					sinkData.currentFrame = sinkData.nextFrame;
-					sinkData.nextFrame = null;
+				const queued = prefetchQueuePeek(sinkData.prefetchQueue);
+				if (queued && queued.timestamp <= targetTime + 0.05) {
+					const shifted = prefetchQueueShift(sinkData.prefetchQueue);
+					if (shifted) sinkData.currentFrame = shifted;
 				} else {
 					const { value: frame, done } = await sinkData.iterator.next();
 
@@ -289,7 +409,7 @@ export class VideoCache {
 				sinkData.iterator = null;
 			}
 
-			sinkData.nextFrame = null;
+			prefetchQueueClear(sinkData.prefetchQueue);
 			sinkData.iterator = sinkData.sink.canvases(time);
 			sinkData.lastTime = time;
 
@@ -309,15 +429,20 @@ export class VideoCache {
 	}
 
 	private startPrefetch({ sinkData }: { sinkData: VideoSinkData }): void {
-		if (sinkData.prefetching || !sinkData.iterator || sinkData.nextFrame) {
+		if (
+			sinkData.prefetching ||
+			!sinkData.iterator ||
+			!prefetchQueueHasRoom(sinkData.prefetchQueue)
+		) {
 			return;
 		}
 
 		sinkData.prefetching = true;
-		sinkData.prefetchPromise = this.prefetchNextFrame({ sinkData });
+		sinkData.prefetchPromise = this.prefetchFill({ sinkData });
 	}
 
-	private async prefetchNextFrame({
+	/** Fill the prefetch queue up to `depth` frames ahead of the iterator. */
+	private async prefetchFill({
 		sinkData,
 	}: {
 		sinkData: VideoSinkData;
@@ -329,22 +454,19 @@ export class VideoCache {
 		}
 
 		try {
-			const { value: frame, done } = await sinkData.iterator.next();
+			while (prefetchQueueHasRoom(sinkData.prefetchQueue)) {
+				const { value: frame, done } = await sinkData.iterator.next();
 
-			if (done || !frame) {
-				sinkData.prefetching = false;
-				sinkData.prefetchPromise = null;
-				return;
+				if (done || !frame) break;
+
+				prefetchQueuePush(sinkData.prefetchQueue, frame);
 			}
-
-			sinkData.nextFrame = frame;
-			sinkData.prefetching = false;
-			sinkData.prefetchPromise = null;
 		} catch (error) {
 			console.warn("Prefetch failed:", error);
+			sinkData.iterator = null;
+		} finally {
 			sinkData.prefetching = false;
 			sinkData.prefetchPromise = null;
-			sinkData.iterator = null;
 		}
 	}
 	private async ensureSink({
@@ -407,16 +529,18 @@ export class VideoCache {
 				fit: "contain",
 			});
 
-			this.sinks.set(mediaId, {
-				input,
-				sink,
-				iterator: null,
-				currentFrame: null,
-				nextFrame: null,
-				lastTime: -1,
-				prefetching: false,
-				prefetchPromise: null,
-			});
+				this.sinks.set(mediaId, {
+					input,
+					sink,
+					iterator: null,
+					currentFrame: null,
+					prefetchQueue: createPrefetchQueue<WrappedCanvas>(
+						this.exportPrefetchDepth,
+					),
+					lastTime: -1,
+					prefetching: false,
+					prefetchPromise: null,
+				});
 		} catch (error) {
 			input.dispose();
 			console.error(`Failed to initialize video sink for ${mediaId}:`, error);
@@ -449,6 +573,7 @@ export class VideoCache {
 		this.frameChain.delete(key);
 		this.latestWantedTime.delete(key);
 		this.inflightChase.delete(key);
+		this.lastUsedExportFrame.delete(key);
 	}
 
 	clearAll(): void {

@@ -375,10 +375,14 @@ async function resolveVideoNode({
 		retime: node.params.retime,
 		reversed: node.params.reversed === true,
 	});
+	// One decoder per element: overlapping clips from the same mediaId must not
+	// chase each other's source time (or overwrite CanvasSink pooled canvases).
+	const streamKey = node.params.elementId;
 	const frame = await videoCache.getFrameAt({
 		mediaId: node.params.mediaId,
 		file: node.params.file,
 		time: mediaTimeToSeconds({ time: roundMediaTime({ time: sourceTimeTicks }) }),
+		streamKey,
 	});
 	if (!frame) {
 		return null;
@@ -399,7 +403,7 @@ async function resolveVideoNode({
 		source: frame.canvas,
 		sourceWidth: frame.canvas.width,
 		sourceHeight: frame.canvas.height,
-		sourceFrameKey: `${node.params.mediaId}@${frame.timestamp}`,
+		sourceFrameKey: `${streamKey ?? node.params.mediaId}@${frame.timestamp}`,
 	};
 }
 
@@ -661,6 +665,9 @@ async function resolveBackdropSource({
 			mediaId: node.params.mediaId,
 			file: node.params.file,
 			time: mediaTimeToSeconds({ time: roundMediaTime({ time: sourceTimeTicks }) }),
+			streamKey: node.params.elementId
+				? `${node.params.elementId}:blur`
+				: undefined,
 		});
 		if (!frame) {
 			return null;

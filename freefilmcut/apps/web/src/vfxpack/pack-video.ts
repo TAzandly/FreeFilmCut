@@ -1227,6 +1227,16 @@ export function seekPackTimelineVideo(
 	}
 }
 
+/** True when any descendant has a live HTMLVideoElement drive (`__fccVideo`). */
+export function rootHasHtmlVideo(root: THREE.Object3D): boolean {
+	let found = false;
+	root.traverse((object) => {
+		if (found) return;
+		if ((object.userData as TimelineVideoDrive).__fccVideo) found = true;
+	});
+	return found;
+}
+
 /**
  * Wait until HTMLVideoElement seeks under root have settled (export frame capture).
  * GIF/seq sample synchronously; video decode is async — without this, export blits
@@ -1310,13 +1320,16 @@ export function awaitPackVideoSeeks(
 
 /**
  * Export helper: wait for HTMLVideo seeks, then blit into RTs (gif/seq already sync).
+ * Skip seek waits when the pack only has gif/seq (no HTMLVideo) — those sample sync.
  */
 export async function settlePackVideosForCapture(
 	renderer: THREE.WebGLRenderer,
 	root: THREE.Object3D,
 	timeSeconds: number,
 ): Promise<void> {
-	await awaitPackVideoSeeks(root);
+	if (rootHasHtmlVideo(root)) {
+		await awaitPackVideoSeeks(root);
+	}
 	syncPackVideos(renderer, root, timeSeconds, { driveTransport: false });
 	rebindPackRenderTextures(root);
 }

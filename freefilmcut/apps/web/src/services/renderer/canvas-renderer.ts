@@ -10,6 +10,10 @@ import {
 	measureSpanSync,
 	onRenderPerfFrameComplete,
 } from "@/diagnostics/render-perf";
+import {
+	isExportStaticReuseEnabled,
+	staticFrameContentKey,
+} from "./export-static-frame";
 
 /**
  * FreeFilmCut: Three.js blit is default ON.
@@ -87,6 +91,11 @@ export class CanvasRenderer {
 	 */
 	contentScale: number;
 	fps: FrameRate;
+	/**
+	 * Last static-frame content key during export. When unchanged, skip
+	 * syncTextures + composite and keep the previous canvas pixels.
+	 */
+	private exportStaticKey: string | null = null;
 
 	constructor({ width, height, fps, contentScale = 1 }: CanvasRendererParams) {
 		this.logicalWidth = Math.max(1, Math.round(width));
@@ -164,6 +173,20 @@ export class CanvasRenderer {
 			name: "buildFrame",
 			fn: () => buildFrameDescriptor({ node, renderer: this }),
 		});
+
+		// Export-only: reuse previous canvas when the whole frame is still+static text.
+		// Preview keeps waitForFlowerText false so this path stays export-scoped.
+		if (waitForFlowerText && isExportStaticReuseEnabled()) {
+			const key = staticFrameContentKey({ items: frame.items });
+			if (key && key === this.exportStaticKey) {
+				onRenderPerfFrameComplete();
+				return;
+			}
+			this.exportStaticKey = key;
+		} else if (!waitForFlowerText) {
+			this.exportStaticKey = null;
+		}
+
 		const compositor = getCompositor();
 		compositor.ensureInitialized({
 			width: this.width,

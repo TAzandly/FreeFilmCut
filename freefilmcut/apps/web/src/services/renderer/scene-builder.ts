@@ -286,6 +286,7 @@ export function patchElementNodes({
 		}
 		if (node instanceof BlurBackgroundNode && (element.type === "video" || element.type === "image")) {
 			const fill = readBackgroundFillFromParams({ params: element.params });
+			node.params.elementId = element.id;
 			node.params.duration = element.duration;
 			node.params.timeOffset = element.startTime;
 			node.params.trimStart = element.trimStart;
@@ -659,6 +660,7 @@ function buildElementNodes({
 			}
 			return [
 				new BlurBackgroundNode({
+					elementId: element.id,
 					mediaId: mediaAsset.id,
 					url: mediaAsset.url,
 					file: mediaAsset.file,

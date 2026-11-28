@@ -33,6 +33,13 @@ export interface ExportOptions {
 
 export interface ExportResult {
 	success: boolean;
+	/** Present when the app still needs to trigger a browser download. */
+	blob?: Blob;
+	/** True when bytes were written directly via the File System Access API. */
+	alreadySaved?: boolean;
+	/** Drop temp storage (OPFS) after download. */
+	release?: () => Promise<void>;
+	/** @deprecated Prefer `blob`. Kept for older call sites. */
 	buffer?: ArrayBuffer;
 	error?: string;
 	cancelled?: boolean;
@@ -60,6 +67,24 @@ export function getExportFileExtension({
 	return `.${format}`;
 }
 
+export function downloadBlob({
+	blob,
+	filename,
+}: {
+	blob: Blob;
+	filename: string;
+}): void {
+	const url = URL.createObjectURL(blob);
+	const downloadLink = document.createElement("a");
+	downloadLink.href = url;
+	downloadLink.download = filename;
+	document.body.appendChild(downloadLink);
+	downloadLink.click();
+	document.body.removeChild(downloadLink);
+	URL.revokeObjectURL(url);
+}
+
+/** @deprecated Use {@link downloadBlob}. */
 export function downloadBuffer({
 	buffer,
 	filename,
@@ -69,13 +94,8 @@ export function downloadBuffer({
 	filename: string;
 	mimeType: string;
 }): void {
-	const blob = new Blob([buffer], { type: mimeType });
-	const url = URL.createObjectURL(blob);
-	const downloadLink = document.createElement("a");
-	downloadLink.href = url;
-	downloadLink.download = filename;
-	document.body.appendChild(downloadLink);
-	downloadLink.click();
-	document.body.removeChild(downloadLink);
-	URL.revokeObjectURL(url);
+	downloadBlob({
+		blob: new Blob([buffer], { type: mimeType }),
+		filename,
+	});
 }
