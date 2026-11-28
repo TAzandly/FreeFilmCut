@@ -560,12 +560,27 @@ function readUniformComponent( uVal, comp ) {
 function writeUniformComponent( uniformBag, comp, value ) {
 
 	if ( ! uniformBag ) return false;
-	const cur = uniformBag.value;
+	let cur = uniformBag.value;
 	if ( typeof cur === 'number' || typeof cur === 'boolean' ) {
 
 		if ( comp ) return false;
 		uniformBag.value = typeof cur === 'boolean' ? ( value >= 0.5 ) : value;
 		return true;
+
+	}
+	// vfxpack / Info JSON may leave vec2 as bare arrays — promote for .x/.y + WebGL.
+	if ( Array.isArray( cur ) && comp ) {
+
+		const nums = cur.map( Number );
+		if ( nums.length >= 2 && nums.every( Number.isFinite ) ) {
+
+			const obj = { x: nums[ 0 ], y: nums[ 1 ] };
+			if ( nums.length >= 3 ) obj.z = nums[ 2 ];
+			if ( nums.length >= 4 ) obj.w = nums[ 3 ];
+			uniformBag.value = obj;
+			cur = obj;
+
+		}
 
 	}
 	if ( cur && typeof cur[ comp ] === 'number' ) {

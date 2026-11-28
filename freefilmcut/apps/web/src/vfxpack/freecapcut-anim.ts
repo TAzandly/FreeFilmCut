@@ -3,7 +3,8 @@
  * Transform + material uniforms + camera post-process params.
  * See docs/animation-format.md
  */
-import type * as THREE from "three";
+import * as THREE from "three";
+import { coerceExportedUniformValue } from "@/vfxpack/uniform-value";
 
 export const ANIM_FORMAT = "freecapcut.anim/1";
 
@@ -335,7 +336,7 @@ function writeUniformComponent(
 	comp: string | null,
 	value: number,
 ): boolean {
-	const cur = uniformBag.value;
+	let cur = uniformBag.value;
 	if (typeof cur === "number") {
 		if (comp) return false;
 		uniformBag.value = value;
@@ -346,7 +347,21 @@ function writeUniformComponent(
 		uniformBag.value = value >= 0.5;
 		return true;
 	}
-	if (cur && typeof cur === "object" && comp && typeof (cur as Record<string, unknown>)[comp] === "number") {
+	// Exported packs often leave vec2/3/4 as bare number arrays — promote so
+	// `.x/.y` anim paths and WebGL `uniform2f(v.x,v.y)` both work.
+	if (Array.isArray(cur) && comp) {
+		const promoted = coerceExportedUniformValue("_vec", cur);
+		if (promoted && typeof promoted === "object" && !Array.isArray(promoted)) {
+			uniformBag.value = promoted;
+			cur = promoted;
+		}
+	}
+	if (
+		cur &&
+		typeof cur === "object" &&
+		comp &&
+		typeof (cur as Record<string, unknown>)[comp] === "number"
+	) {
 		(cur as Record<string, number>)[comp] = value;
 		return true;
 	}

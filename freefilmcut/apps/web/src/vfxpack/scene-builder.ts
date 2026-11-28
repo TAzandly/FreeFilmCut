@@ -62,6 +62,7 @@ import {
 } from "@/vfxpack/pack-video";
 import { normalizeVfxPackType } from "@/vfxpack/pack-placement";
 import { stickerPackSourceSize } from "@/vfxpack/sticker-canvas";
+import { coerceExportedUniformValue } from "@/vfxpack/uniform-value";
 
 /** Baseline-anchored fake italic: x' = x + k*(y - yBottom) via makeShear(0,0,k,...). */
 const _fccItalicShearMat = new THREE.Matrix4();
@@ -2948,12 +2949,16 @@ async function createMaterial(
 						if (typeof raw === "string" && raw.startsWith("#")) {
 							uniforms[k] = { value: new THREE.Color(raw) };
 						} else {
-							uniforms[k] = { value: raw };
+							uniforms[k] = {
+								value: coerceExportedUniformValue(k, raw),
+							};
 						}
 					} else if (typeof v === "string" && v.startsWith("#")) {
 						uniforms[k] = { value: new THREE.Color(v) };
 					} else if (v !== null && v !== undefined) {
-						uniforms[k] = { value: v };
+						uniforms[k] = {
+							value: coerceExportedUniformValue(k, v),
+						};
 					}
 					// else: skip null (uInput placeholder / NLE bind)
 				}
