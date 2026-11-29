@@ -20,6 +20,10 @@ import { renderSceneWithColorOutput } from './postprocessing/SceneOutput.js?v=fc
 import { renderStickerMotionPreview } from './sticker-motion/StickerMotionPreview.js?v=fcc-ui-110';
 import { normalizeStickerMotion, sampleStickerMotion } from './sticker-motion/StickerMotion.js?v=fcc-ui-110';
 import { applyGlobalScreenParamsToMaterials, applyGlobalScreenParamsToObject3D } from './GlobalScreenParams.js?v=fcc-ui-110';
+import {
+	syncBelowInputSizeUniformsInMaterials,
+	syncBelowInputSizeUniformsInScene,
+} from './FreeCapCutShaders.js?v=fcc-ui-240';
 import { createUIOverlay } from './ui/UIOverlay.js?v=fcc-ui-180';
 import {
 	ensureTextLayerRenderTarget,
@@ -1325,6 +1329,9 @@ function Viewport( editor ) {
 		// Global screen uniforms (uResolution / uScreenParams) = project/safe-frame pixels.
 		applyGlobalScreenParamsToMaterials( editor.materials, projectRes.width, projectRes.height );
 		applyGlobalScreenParamsToObject3D( scene, projectRes.width, projectRes.height );
+		// uInputSize from bound below texture (Contain shaders: 9:16 on square canvas).
+		syncBelowInputSizeUniformsInMaterials( editor.materials );
+		syncBelowInputSizeUniformsInScene( scene );
 
 		// Post-process must match the camera image inside the safe frame (project
 		// resolution), not the full canvas or on-screen letterbox CSS size — otherwise

@@ -646,23 +646,71 @@ function applyEditorSamplerPreview( material, nameList, storeKey, texture, meta 
 
 }
 
+function getTexturePixelSize( texture ) {
+
+	if ( ! texture ) return { w: 1, h: 1 };
+	const image = texture.image;
+	if ( image ) {
+
+		const w = Number( image.width || image.videoWidth || image.naturalWidth ) || 0;
+		const h = Number( image.height || image.videoHeight || image.naturalHeight ) || 0;
+		if ( w > 0 && h > 0 ) return { w, h };
+
+	}
+
+	const data = texture.source && texture.source.data;
+	if ( data ) {
+
+		const w = Number( data.width ) || 0;
+		const h = Number( data.height ) || 0;
+		if ( w > 0 && h > 0 ) return { w, h };
+
+	}
+
+	return { w: 1, h: 1 };
+
+}
+
+function writeUniformVec2Size( material, name, w, h ) {
+
+	if ( ! material.uniforms ) material.uniforms = {};
+	if ( ! material.uniforms[ name ] ) {
+
+		material.uniforms[ name ] = { value: new THREE.Vector2( w, h ) };
+		return;
+
+	}
+
+	const value = material.uniforms[ name ].value;
+	if ( value && value.isVector2 ) {
+
+		value.set( w, h );
+
+	} else {
+
+		// ObjectLoader may leave a plain [w,h] array — replace with Vector2.
+		material.uniforms[ name ].value = new THREE.Vector2( w, h );
+
+	}
+
+}
+
 function writeEditorPreviewSize( material, storeKey, texture ) {
 
 	const sizeNames = storeKey === EDITOR_PREVIEW_FROM_KEY
 		? [ 'uTransitionFromSize', 'uFromSize' ]
 		: storeKey === EDITOR_PREVIEW_TO_KEY
 			? [ 'uTransitionToSize', 'uToSize' ]
-			: null;
+			: storeKey === EDITOR_PREVIEW_INPUT_KEY
+				? [ 'uInputSize', 'uBelowSize' ]
+				: null;
 	if ( ! sizeNames ) return;
-	const image = texture && texture.image;
-	const w = image && image.width ? image.width : 1;
-	const h = image && image.height ? image.height : 1;
+	const { w, h } = getTexturePixelSize( texture );
 	for ( const name of sizeNames ) {
 
-		if ( ! material.uniforms[ name ] ) continue;
-		const value = material.uniforms[ name ].value;
-		if ( value && value.isVector2 ) value.set( w, h );
-		else material.uniforms[ name ].value = new THREE.Vector2( w, h );
+		// Always create uInputSize when authoring below preview so Contain shaders work.
+		if ( ! material.uniforms[ name ] && name !== 'uInputSize' && name !== 'uBelowSize' ) continue;
+		writeUniformVec2Size( material, name, w, h );
 
 	}
 
@@ -705,13 +753,20 @@ function restoreEditorSamplerPreview( material, nameList, storeKey, apply ) {
 
 	const names = listPresentSamplerNames( material, nameList );
 	const targets = names.length > 0 ? names : [ storeKey ];
-	const existing = material.uniforms && targets.some( ( n ) => {
+	const existingTex = material.uniforms && targets.map( ( n ) => {
 
 		const v = material.uniforms[ n ] && material.uniforms[ n ].value;
-		return v && v.isTexture;
+		return v && v.isTexture ? v : null;
 
-	} );
-	if ( existing ) return Promise.resolve( false );
+	} ).find( Boolean );
+	if ( existingTex ) {
+
+		// Texture already bound (scene JSON / prior session) — still refresh size
+		// so Contain shaders (uInputSize) do not fall back to square uResolution.
+		writeEditorPreviewSize( material, storeKey, existingTex );
+		return Promise.resolve( false );
+
+	}
 
 	return new Promise( ( resolve ) => {
 
@@ -771,6 +826,77 @@ function restoreEditorBelowPreviewsInScene( scene ) {
 
 }
 
+/**
+ * Keep uInputSize / uBelowSize in sync with the bound below-input texture.
+ * Call each frame so Contain/letterbox shaders see the real aspect even when
+ * project resolution is square and the preview is 9:16.
+ */
+function syncBelowInputSizeUniforms( material ) {
+
+	if ( ! material || ( ! material.isShaderMaterial && ! material.isRawShaderMaterial ) ) return false;
+	if ( ! material.uniforms ) return false;
+	const needsSize = material.uniforms.uInputSize || material.uniforms.uBelowSize
+		|| /\buniform\s+vec2\s+uInputSize\b/.test( material.fragmentShader || '' );
+	if ( ! needsSize ) return false;
+
+	let tex = null;
+	for ( const n of BELOW_INPUT_UNIFORM_NAMES ) {
+
+		const v = material.uniforms[ n ] && material.uniforms[ n ].value;
+		if ( v && v.isTexture ) {
+
+			tex = v;
+			break;
+
+		}
+
+	}
+
+	const { w, h } = getTexturePixelSize( tex );
+	if ( w <= 1 && h <= 1 ) return false;
+	writeUniformVec2Size( material, 'uInputSize', w, h );
+	if ( material.uniforms.uBelowSize ) writeUniformVec2Size( material, 'uBelowSize', w, h );
+	material.uniformsNeedUpdate = true;
+	return true;
+
+}
+
+function syncBelowInputSizeUniformsInMaterials( materials ) {
+
+	if ( ! materials ) return 0;
+	let n = 0;
+	const list = Array.isArray( materials )
+		? materials
+		: ( typeof materials === 'object' ? Object.values( materials ) : [] );
+	for ( const mat of list ) {
+
+		if ( syncBelowInputSizeUniforms( mat ) ) n ++;
+
+	}
+
+	return n;
+
+}
+
+function syncBelowInputSizeUniformsInScene( root ) {
+
+	if ( ! root || ! root.traverse ) return 0;
+	let n = 0;
+	root.traverse( ( obj ) => {
+
+		if ( ! obj.isMesh && ! obj.isSkinnedMesh ) return;
+		const mats = Array.isArray( obj.material ) ? obj.material : [ obj.material ];
+		for ( const mat of mats ) {
+
+			if ( syncBelowInputSizeUniforms( mat ) ) n ++;
+
+		}
+
+	} );
+	return n;
+
+}
+
 
 export {
 	DEFAULT_VERTEX,
@@ -804,5 +930,9 @@ export {
 	EDITOR_PREVIEW_FROM_KEY,
 	EDITOR_PREVIEW_TO_KEY,
 	getEditorSamplerFlipY,
-	setEditorSamplerFlipY
+	setEditorSamplerFlipY,
+	getTexturePixelSize,
+	syncBelowInputSizeUniforms,
+	syncBelowInputSizeUniformsInMaterials,
+	syncBelowInputSizeUniformsInScene,
 };

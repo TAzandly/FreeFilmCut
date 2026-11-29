@@ -4,6 +4,7 @@ import { createContext, useContext } from "react";
 import { useEditor } from "@/editor/use-editor";
 import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-panel-store";
 import { AudioWaveform, WAVEFORM_GAIN_SAMPLE_COUNT } from "./audio-waveform";
+import { VideoFilmstrip } from "./video-filmstrip";
 import { ClipAnimMarks } from "./clip-anim-marks";
 import { StickerAnimMarks } from "./sticker-anim-marks";
 import { TextAnimMarks } from "./text-anim-marks";
@@ -1122,6 +1123,7 @@ function TiledMediaContent({
 	trackType: TimelineTrack["type"];
 }) {
 	const mediaAssets = useEditor((e) => e.media.getAssets());
+	const pixelsPerSecond = useContext(PixelsPerSecondContext);
 
 	const mediaAsset = mediaAssets.find((asset) => asset.id === element.mediaId);
 	const imageUrl =
@@ -1139,6 +1141,11 @@ function TiledMediaContent({
 
 	const trackHeight = getTrackHeight({ type: trackType });
 	const tileWidth = trackHeight * THUMBNAIL_ASPECT_RATIO;
+	const showFilmstrip =
+		element.type === "video" &&
+		!!mediaAsset?.file &&
+		pixelsPerSecond != null &&
+		pixelsPerSecond > 0;
 
 	return (
 		<>
@@ -1153,6 +1160,19 @@ function TiledMediaContent({
 					pointerEvents: "none",
 				}}
 			/>
+			{showFilmstrip && mediaAsset?.file && pixelsPerSecond != null ? (
+				<VideoFilmstrip
+					mediaId={element.mediaId}
+					file={mediaAsset.file}
+					pixelsPerSecond={pixelsPerSecond}
+					clipDurationSec={element.duration / TICKS_PER_SECOND}
+					trimStartSec={element.trimStart / TICKS_PER_SECOND}
+					retime={element.retime}
+					reversed={element.reversed}
+					tileWidthPx={tileWidth}
+					tileHeightPx={trackHeight}
+				/>
+			) : null}
 			<MediaElementHeader
 				name={mediaAsset?.name}
 				leading={

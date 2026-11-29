@@ -28,6 +28,11 @@ import type {
 	TransitionSideDescriptor,
 } from "./types";
 import {
+	clipAnimFillQuad,
+	clipAnimPlaceTransform,
+	clipAnimRtSize,
+} from "./clip-anim-compose";
+import {
 	buildPackScene,
 	disposeBuiltPackScene,
 	ensureBuiltPackDefaultEnvironment,
@@ -436,10 +441,14 @@ class ThreeCompositor {
 	private belowSourceRT: THREE.WebGLRenderTarget | null = null;
 	/** Ping-pong target: render packs here while sampling accum/below. */
 	/**
-	 * Media-only layer for clip-anim uInput (fill stays on accum, never sampled).
-	 * Also used when baking clip-anim into transition uFrom/uTo.
+	 * Project-sized isolate (legacy). Clip-anim now uses clipAnimInputRT /
+	 * clipAnimPackRT at media resolution.
 	 */
 	private mediaOnlyRT: THREE.WebGLRenderTarget | null = null;
+	/** Beauty + grade baked at clip pixels (no NLE placement). Clip-anim uInput. */
+	private clipAnimInputRT: THREE.WebGLRenderTarget | null = null;
+	/** Pack draw at clip pixels; then placed with item.transform onto accum. */
+	private clipAnimPackRT: THREE.WebGLRenderTarget | null = null;
 	/** Cut sides composited on the GPU; sampled by the pack as uFrom / uTo. */
 	private transitionFromRT: THREE.WebGLRenderTarget | null = null;
 	private transitionToRT: THREE.WebGLRenderTarget | null = null;
@@ -607,6 +616,8 @@ class ThreeCompositor {
 			this.accumRT,
 			this.belowSourceRT,
 			this.mediaOnlyRT,
+			this.clipAnimInputRT,
+			this.clipAnimPackRT,
 			this.transitionFromRT,
 			this.transitionToRT,
 			this.inputFlipFromRT,
@@ -621,6 +632,8 @@ class ThreeCompositor {
 		this.accumRT = null;
 		this.belowSourceRT = null;
 		this.mediaOnlyRT = null;
+		this.clipAnimInputRT = null;
+		this.clipAnimPackRT = null;
 		this.transitionFromRT = null;
 		this.transitionToRT = null;
 		this.inputFlipFromRT = null;
@@ -894,26 +907,24 @@ class ThreeCompositor {
 			const mediaAnim = resolveActiveMediaAnimForLayer(item);
 			if (mediaAnim) {
 				framePackIds.add(mediaAnim.packId);
-				// Fill (sibling layer) is already on accum. Sample media alone so
-				// clip-anim never moves the fill; pack composites over fill.
-				const mediaTex = this.renderLayerToIsolatedTexture({ item, z });
-				z += 1;
 				const packT0 = perfMarks ? performance.now() : 0;
-				await this.renderOnePack({
+				const drew = await this.compositeClipAnim({
+					item,
+					z,
 					packId: mediaAnim.packId,
-					width: frame.width,
-					height: frame.height,
-					clearFirst: false,
+					packTimeSec: mediaAnim.packTimeSec,
+					packNativeDurationSec: mediaAnim.packNativeDurationSec,
 					target: accumRT,
-					layersBelowCount: layersBelow,
-					clipLocalTime: mediaAnim.packTimeSec,
-					clipDurationSec: mediaAnim.packNativeDurationSec,
-					belowInputOverride: mediaTex,
 				});
+				z += 1;
 				if (perfMarks) packMs += performance.now() - packT0;
-				didDraw = true;
-				renderer.autoClear = false;
-				layersBelow += 1;
+				if (drew) {
+					didDraw = true;
+					renderer.autoClear = false;
+					layersBelow += 1;
+					continue;
+				}
+				compositeOneLayer(item);
 				continue;
 			}
 
@@ -1085,12 +1096,16 @@ class ThreeCompositor {
 		this.accumRT?.dispose();
 		this.belowSourceRT?.dispose();
 		this.mediaOnlyRT?.dispose();
+		this.clipAnimInputRT?.dispose();
+		this.clipAnimPackRT?.dispose();
 		this.transitionFromRT?.dispose();
 		this.transitionToRT?.dispose();
 		this.inputFlipFromRT?.dispose();
 		this.inputFlipToRT?.dispose();
 		this.inputFlipBelowRT?.dispose();
 		this.mediaOnlyRT = null;
+		this.clipAnimInputRT = null;
+		this.clipAnimPackRT = null;
 		this.transitionFromRT = null;
 		this.transitionToRT = null;
 		this.inputFlipFromRT = null;
@@ -1201,6 +1216,8 @@ class ThreeCompositor {
 			this.accumRT,
 			this.belowSourceRT,
 			this.mediaOnlyRT,
+			this.clipAnimInputRT,
+			this.clipAnimPackRT,
 			this.transitionFromRT,
 			this.transitionToRT,
 			this.inputFlipFromRT,
@@ -1887,38 +1904,169 @@ class ThreeCompositor {
 		});
 	}
 
+	private ensureClipAnimTargets(
+		width: number,
+		height: number,
+	): {
+		input: THREE.WebGLRenderTarget;
+		pack: THREE.WebGLRenderTarget;
+	} | null {
+		const w = Math.max(1, Math.floor(width));
+		const h = Math.max(1, Math.floor(height));
+		if (
+			this.clipAnimInputRT &&
+			this.clipAnimPackRT &&
+			this.clipAnimInputRT.width === w &&
+			this.clipAnimInputRT.height === h &&
+			this.clipAnimPackRT.width === w &&
+			this.clipAnimPackRT.height === h
+		) {
+			return { input: this.clipAnimInputRT, pack: this.clipAnimPackRT };
+		}
+		this.clipAnimInputRT?.dispose();
+		this.clipAnimPackRT?.dispose();
+		this.clipAnimInputRT = makeComposeRT(w, h, false);
+		this.clipAnimPackRT = makeComposeRT(w, h, true);
+		return { input: this.clipAnimInputRT, pack: this.clipAnimPackRT };
+	}
+
+	/** Y-down ortho matching FrameDescriptor, sized to `width`×`height`. */
+	private withYDownCamera(width: number, height: number, draw: () => void) {
+		const camera = this.camera;
+		if (!camera) {
+			draw();
+			return;
+		}
+		const prev = {
+			left: camera.left,
+			right: camera.right,
+			top: camera.top,
+			bottom: camera.bottom,
+		};
+		camera.left = 0;
+		camera.right = width;
+		camera.top = 0;
+		camera.bottom = height;
+		camera.updateProjectionMatrix();
+		try {
+			draw();
+		} finally {
+			camera.left = prev.left;
+			camera.right = prev.right;
+			camera.top = prev.top;
+			camera.bottom = prev.bottom;
+			camera.updateProjectionMatrix();
+		}
+	}
+
 	/**
-	 * Draw one media layer into mediaOnlyRT (transparent clear). Used so
-	 * clip-anim packs sample media without the fill sibling.
+	 * Clip-anim: beauty + correction + grade at clip pixels → pack at clip
+	 * pixels (uInput = that RT) → NLE transform / mask / opacity / blend.
 	 */
-	private renderLayerToIsolatedTexture({
+	private async compositeClipAnim({
 		item,
 		z,
+		packId,
+		packTimeSec,
+		packNativeDurationSec,
+		target,
 	}: {
 		item: Extract<FrameItemDescriptor, { type: "layer" }>;
 		z: number;
-	}): THREE.Texture | null {
+		packId: string;
+		packTimeSec: number;
+		packNativeDurationSec: number;
+		target: THREE.WebGLRenderTarget;
+	}): Promise<boolean> {
 		const renderer = this.renderer;
 		const scene = this.scene;
 		const camera = this.camera;
-		if (!renderer || !scene || !camera) return null;
-		const mediaOnlyRT = this.ensureLazyComposeTarget("mediaOnlyRT");
-		if (!mediaOnlyRT) return null;
+		const entry = this.cache.get(item.textureId);
+		if (!renderer || !scene || !camera || !entry) return false;
 
-		this.clearLayerMeshes();
-		this.addLayerMesh(item, z, null);
-		if (this.layerMeshes.length === 0) return null;
+		const { width: clipW, height: clipH } = clipAnimRtSize({
+			sourceWidth: entry.width,
+			sourceHeight: entry.height,
+		});
+		const rTs = this.ensureClipAnimTargets(clipW, clipH);
+		if (!rTs) return false;
 
-		renderer.setRenderTarget(mediaOnlyRT);
-		renderer.setViewport(0, 0, mediaOnlyRT.width, mediaOnlyRT.height);
+		let baked = false;
+		this.withYDownCamera(clipW, clipH, () => {
+			this.clearLayerMeshes();
+			this.addLayerMesh(
+				{
+					...item,
+					transform: clipAnimFillQuad({ rtWidth: clipW, rtHeight: clipH }),
+					opacity: 1,
+					mask: null,
+					blendMode: "normal",
+				},
+				0,
+				null,
+			);
+			if (this.layerMeshes.length === 0) return;
+			renderer.setRenderTarget(rTs.input);
+			renderer.setViewport(0, 0, clipW, clipH);
+			renderer.setScissorTest(false);
+			renderer.setClearColor(0x000000, 0);
+			renderer.clear(true, true, true);
+			renderer.autoClear = false;
+			renderer.render(scene, camera);
+			this.clearLayerMeshes();
+			baked = true;
+		});
+		if (!baked) return false;
+		renderer.initTexture(rTs.input.texture);
+
+		renderer.getClearColor(this.clearScratch);
+		const prevClearAlpha = renderer.getClearAlpha();
+		renderer.setRenderTarget(rTs.pack);
+		renderer.setViewport(0, 0, clipW, clipH);
 		renderer.setScissorTest(false);
 		renderer.setClearColor(0x000000, 0);
 		renderer.clear(true, true, true);
+		renderer.setClearColor(this.clearScratch, prevClearAlpha);
+
+		await this.renderOnePack({
+			packId,
+			width: clipW,
+			height: clipH,
+			clearFirst: false,
+			target: rTs.pack,
+			clipLocalTime: packTimeSec,
+			clipDurationSec: packNativeDurationSec,
+			belowInputOverride: rTs.input.texture,
+		});
+
+		const blendBackdrop =
+			item.blendMode && item.blendMode !== "normal"
+				? target === this.accumRT
+					? this.snapshotBelowSource()
+					: null
+				: null;
+		this.clearLayerMeshes();
+		this.addLayerMesh(
+			{
+				...item,
+				transform: clipAnimPlaceTransform(item.transform),
+				beauty: null,
+				chromaKey: null,
+				colorGrade: null,
+				colorCorrection: null,
+			},
+			z,
+			blendBackdrop,
+			{ mapOverride: rTs.pack.texture },
+		);
+		if (this.layerMeshes.length === 0) return false;
+		renderer.setRenderTarget(target);
+		renderer.setViewport(0, 0, target.width, target.height);
+		renderer.setScissorTest(false);
 		renderer.autoClear = false;
 		renderer.render(scene, camera);
 		this.clearLayerMeshes();
-		renderer.initTexture(mediaOnlyRT.texture);
-		return mediaOnlyRT.texture;
+		return true;
 	}
 
 	/**
@@ -1955,23 +2103,19 @@ class ThreeCompositor {
 
 		let z = 0;
 		for (const layer of side.layers) {
-			const mediaAnim = resolveActiveMediaAnimForLayer(layer);
-			if (mediaAnim) {
-				// Same as a normal clip: pack samples the media alone, over the fill.
-				const mediaTex = this.renderLayerToIsolatedTexture({ item: layer, z });
-				z += 1;
-				await this.renderOnePack({
-					packId: mediaAnim.packId,
-					width,
-					height,
-					clearFirst: false,
-					target,
-					clipLocalTime: mediaAnim.packTimeSec,
-					clipDurationSec: mediaAnim.packNativeDurationSec,
-					belowInputOverride: mediaTex,
-				});
-				continue;
-			}
+				const mediaAnim = resolveActiveMediaAnimForLayer(layer);
+				if (mediaAnim) {
+					const drew = await this.compositeClipAnim({
+						item: layer,
+						z,
+						packId: mediaAnim.packId,
+						packTimeSec: mediaAnim.packTimeSec,
+						packNativeDurationSec: mediaAnim.packNativeDurationSec,
+						target,
+					});
+					z += 1;
+					if (drew) continue;
+				}
 			this.clearLayerMeshes();
 			this.addLayerMesh(layer, z, null);
 			z += 1;
@@ -4047,6 +4191,7 @@ class ThreeCompositor {
 		item: Extract<FrameItemDescriptor, { type: "layer" }>,
 		z: number,
 		blendBackdrop: THREE.Texture | null = null,
+		options?: { mapOverride?: THREE.Texture },
 	) {
 		const scene = this.scene;
 		if (!scene) return;
@@ -4092,8 +4237,10 @@ class ThreeCompositor {
 		// patch: warp -> smooth -> whiten, then everything downstream (chroma,
 		// correction, grade, mask, blend) sees the retouched pixels. Null keeps
 		// the raw texture (inactive, or no analysis yet / unavailable).
-		const beautyMap = this.applyBeautyToLayer(item, entry);
-		material.map = beautyMap ?? entry.texture;
+		const beautyMap = options?.mapOverride
+			? null
+			: this.applyBeautyToLayer(item, entry);
+		material.map = options?.mapOverride ?? beautyMap ?? entry.texture;
 		material.opacity = item.opacity;
 		material.transparent = true;
 
