@@ -54,6 +54,7 @@ import {
 	type FreecapcutAnimClip,
 } from "@/vfxpack/freecapcut-anim";
 import type { TimelineAsset } from "@/vfxpack/timeline";
+import { normalizeAnimationTracksInAsset } from "@/vfxpack/timeline-clip-layout";
 import {
 	disposePackVideos,
 	ensurePackRenderTargets,
@@ -2439,8 +2440,17 @@ if (uFccTexUse > 0.5) {
 		const bytes = pack.files.get(rel) || pack.files.get(`pack/${rel}`);
 		if (!bytes) continue;
 		try {
-			const asset = JSON.parse(decodeText(bytes)) as TimelineAsset;
-			if (asset) timelines.push(asset);
+			const parsed = JSON.parse(decodeText(bytes)) as TimelineAsset;
+			if (parsed) {
+				const { asset, changed } = normalizeAnimationTracksInAsset(parsed);
+				if (changed) {
+					console.warn(
+						"[FreeFilmCut] normalized overlapping animation clips in pack timeline",
+						rel,
+					);
+				}
+				timelines.push(asset);
+			}
 		} catch (err) {
 			console.warn("[FreeFilmCut] failed to parse timeline", rel, err);
 		}
