@@ -271,6 +271,7 @@ class StorageService {
 			duration: mediaAsset.duration,
 			thumbnailUrl: mediaAsset.thumbnailUrl,
 			ephemeral: mediaAsset.ephemeral,
+			role: mediaAsset.role,
 		};
 
 		try {
@@ -344,6 +345,7 @@ class StorageService {
 			duration: metadata.duration,
 			thumbnailUrl: metadata.thumbnailUrl,
 			ephemeral: metadata.ephemeral,
+			role: metadata.role,
 		};
 	}
 
@@ -490,6 +492,7 @@ class StorageService {
 						duration: asset.metadata.duration,
 						thumbnailUrl: asset.metadata.thumbnailUrl,
 						ephemeral: asset.metadata.ephemeral,
+						role: asset.metadata.role,
 						fps: asset.metadata.fps,
 						hasAudio: asset.metadata.hasAudio,
 					},
