@@ -123,6 +123,14 @@ function FccTimelineEditor( editor ) {
 
 	} );
 
+	// Always suppress the browser context menu inside the timeline window.
+	// Clip/lane handlers add Copy/Paste/Delete; elsewhere we just block the system menu.
+	root.addEventListener( 'contextmenu', function ( e ) {
+
+		e.preventDefault();
+
+	} );
+
 	// ---- Controls ----
 	const controls = document.createElement( 'div' );
 	controls.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 10px;border-bottom:1px solid #333;flex-shrink:0;background:#222;';
@@ -1320,7 +1328,9 @@ function FccTimelineEditor( editor ) {
 		if ( ! clip.id ) clip.id = newId( 'clip_' );
 		selectedClipId = clip.id;
 		selectedTrackId = track.id;
-		rebuildTracksUI();
+		// Do not rebuildTracksUI here — destroying the lane mid-contextmenu can
+		// drop the custom menu and let the browser menu win on some browsers.
+		applyClipSelectionStyles();
 		showContextMenu( e, [
 			{ label: T( '\u590d\u5236', 'Copy' ), onClick: () => copySelectedAnimClip() },
 			{ label: T( '\u7c98\u8d34', 'Paste' ), disabled: ! clipClipboard, onClick: () => pasteAnimClipAtPlayhead( track ) },
