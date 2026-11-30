@@ -152,11 +152,17 @@ export {
 export {
 	samplePackTimeline,
 	timelineAssetHasVideoTracks,
+	clipsOverlap,
+	findNonOverlappingStart,
+	clampClipAgainstNeighbors,
+	normalizeTrackClipsNoOverlap,
+	normalizeAnimationTracksInAsset,
 	TIMELINE_FORMAT,
 	type TimelineAsset,
 	type TimelineTrack,
 	type TimelineTrackClip,
 	type SeekPackTimelineVideo,
+	type LayoutClip,
 } from "@/vfxpack/timeline";
 
 export {

@@ -181,3 +181,12 @@ export function samplePackTimeline({
 		}
 	}
 }
+
+export {
+	clipsOverlap,
+	findNonOverlappingStart,
+	clampClipAgainstNeighbors,
+	normalizeTrackClipsNoOverlap,
+	normalizeAnimationTracksInAsset,
+	type LayoutClip,
+} from "@/vfxpack/timeline-clip-layout";
