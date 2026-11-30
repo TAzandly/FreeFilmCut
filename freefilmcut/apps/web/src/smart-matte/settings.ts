@@ -118,15 +118,23 @@ export function clampPercent({ value }: { value: number }): number {
 	return Math.min(100, Math.max(0, value));
 }
 
+const COMPOSITOR_MATTE_STATUSES: ReadonlySet<SmartMatteStatus> = new Set([
+	"ready",
+	"running",
+	"error",
+]);
+
 /** True when the compositor should sample a baked matte into layer alpha. */
 export function isSmartMatteCompositorReady(
 	settings: SmartMatteSettings | null | undefined,
 ): boolean {
-	return Boolean(
-		settings?.enabled &&
-			settings.status === "ready" &&
-			settings.matteAssetId,
-	);
+	if (!settings?.enabled || !settings.matteAssetId) {
+		return false;
+	}
+	if (settings.status === "idle") {
+		return false;
+	}
+	return COMPOSITOR_MATTE_STATUSES.has(settings.status);
 }
 
 function readNumber({

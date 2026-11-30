@@ -1,8 +1,31 @@
 import { describe, expect, test } from "bun:test";
 import {
+	isSmartMatteCompositorReady,
 	readSmartMatteFromParams,
 	DEFAULT_SMART_MATTE_OUTLINE_COLOR,
+	type SmartMatteSettings,
 } from "../settings";
+
+function matteSettings(
+	overrides: Partial<SmartMatteSettings>,
+): SmartMatteSettings {
+	return {
+		enabled: true,
+		matteAssetId: "asset-1",
+		status: "ready",
+		progress: 100,
+		error: null,
+		outline: {
+			enabled: false,
+			style: "solid",
+			color: DEFAULT_SMART_MATTE_OUTLINE_COLOR,
+			size: 25,
+			opacity: 100,
+			distance: 40,
+		},
+		...overrides,
+	};
+}
 
 describe("readSmartMatteFromParams", () => {
 	test("defaults to disabled idle with solid outline off", () => {
@@ -34,5 +57,42 @@ describe("readSmartMatteFromParams", () => {
 		expect(s.outline.style).toBe("dashed");
 		expect(s.outline.size).toBe(40);
 		expect(s.outline.distance).toBe(55);
+	});
+});
+
+describe("isSmartMatteCompositorReady", () => {
+	test("uses baked matte while re-baking or after failed re-bake", () => {
+		expect(isSmartMatteCompositorReady(matteSettings({ status: "ready" }))).toBe(
+			true,
+		);
+		expect(isSmartMatteCompositorReady(matteSettings({ status: "running" }))).toBe(
+			true,
+		);
+		expect(
+			isSmartMatteCompositorReady(
+				matteSettings({ status: "error", error: "job failed" }),
+			),
+		).toBe(true);
+	});
+
+	test("hides when disabled, idle without asset, or first bake in progress", () => {
+		expect(
+			isSmartMatteCompositorReady(matteSettings({ enabled: false })),
+		).toBe(false);
+		expect(
+			isSmartMatteCompositorReady(
+				matteSettings({ status: "idle", matteAssetId: null }),
+			),
+		).toBe(false);
+		expect(
+			isSmartMatteCompositorReady(
+				matteSettings({ status: "running", matteAssetId: null }),
+			),
+		).toBe(false);
+		expect(
+			isSmartMatteCompositorReady(
+				matteSettings({ status: "idle", matteAssetId: "asset-1" }),
+			),
+		).toBe(false);
 	});
 });

@@ -51,6 +51,7 @@ function delay(ms: number, signal?: AbortSignal): Promise<void> {
 	});
 }
 
+/** Re-bake: do not patch `smartMatte.matteAssetId` so the previous matte stays on screen. */
 function setRunning(updateParams: (patch: ParamValues) => void): void {
 	updateParams({
 		"smartMatte.enabled": true,
