@@ -11,6 +11,9 @@ const webEnvSchema = z.object({
 	NEXT_PUBLIC_MARBLE_API_URL: z
 		.url()
 		.default("https://api.marblecms.com"),
+	NEXT_PUBLIC_SMART_MATTE_URL: z
+		.url()
+		.default("http://127.0.0.1:39201"),
 
 	// Server — placeholders OK for editor-only / demo deploys
 	DATABASE_URL: z

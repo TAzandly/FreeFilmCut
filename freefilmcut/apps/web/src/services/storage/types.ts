@@ -26,6 +26,7 @@ export interface MediaAssetData {
 	fps?: number;
 	hasAudio?: boolean;
 	ephemeral?: boolean;
+	role?: "smartMatte";
 	thumbnailUrl?: string;
 }
 
