@@ -33,7 +33,7 @@ import {
 	CurvesEditor,
 	curvesFromParamStrings,
 } from "@/color-grade/components/curves-editor";
-import { ChromaKeyTab } from "@/chroma-key/components/chroma-key-tab";
+import { KeyingTab } from "@/smart-matte/components/keying-tab";
 import { MasksTab } from "@/masks/components/masks-tab";
 import { SpeedTab } from "@/speed/components/speed-tab";
 import type {
@@ -363,7 +363,7 @@ function CanvasPage({
 					<BasicTab element={element} trackId={trackId} />
 				</TabsContent>
 				<TabsContent value="keying" className="min-h-0 flex-1 overflow-auto px-0 py-0">
-					<ChromaKeyTab element={element} trackId={trackId} />
+					<KeyingTab element={element} trackId={trackId} />
 				</TabsContent>
 				<TabsContent value="mask" className="min-h-0 flex-1 overflow-auto px-0 py-0">
 					<MasksTab element={element} trackId={trackId} />
