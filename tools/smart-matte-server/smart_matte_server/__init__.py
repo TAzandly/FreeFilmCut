@@ -1,0 +1,1 @@
+"""Local BiRefNet image matting service for FreeFilmCut smart matte."""
