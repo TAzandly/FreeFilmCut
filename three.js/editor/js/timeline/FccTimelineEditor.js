@@ -12,7 +12,7 @@ import {
 	clampClipAgainstNeighbors,
 	computeContentDuration,
 } from './FccTimelineCore.js?v=fcc-ui-250';
-import { loadTimelineAsset, saveTimelineAsset } from './FccTimelineIO.js?v=fcc-ui-138';
+import { loadTimelineAsset, saveTimelineAsset } from './FccTimelineIO.js?v=fcc-ui-250';
 import { resumeAndRouteVideos } from '../media/FccAudio.js?v=fcc-ui-106';
 import { seekVideoPlayer, getMediaDurationSec } from '../media/FccVideo.js?v=fcc-ui-207';
 

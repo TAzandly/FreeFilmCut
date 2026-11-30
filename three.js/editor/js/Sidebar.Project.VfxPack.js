@@ -4,7 +4,7 @@ import {
 	exportVfxPack,
 	formatVfxPackExportMessage,
 	promptExportOptions,
-} from './VfxPackExporter.js?v=fcc-ui-237';
+} from './VfxPackExporter.js?v=fcc-ui-251';
 import {
 	exportTextAnimPack,
 	formatTextAnimPackExportMessage,
