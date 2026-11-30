@@ -71,6 +71,32 @@ const blitMat = new THREE.MeshBasicMaterial({
 const blitMesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), blitMat);
 const blitScene = new THREE.Scene();
 blitScene.add(blitMesh);
+const _packClearColor = new THREE.Color();
+
+/**
+ * Clear an RT when Timeline parks a player outside its clip (mirrors editor
+ * `clearRenderTargetEmpty`). gif/seq → transparent; video → opaque black.
+ */
+function clearPackRenderTargetEmpty(
+	renderer: THREE.WebGLRenderer,
+	rt: THREE.WebGLRenderTarget,
+	opts?: { hasAlpha?: boolean },
+): void {
+	const hasAlpha = opts?.hasAlpha !== false;
+	renderer.toneMapping = THREE.NoToneMapping;
+	renderer.autoClear = false;
+	renderer.setRenderTarget(rt);
+	renderer.setViewport(0, 0, rt.width, rt.height);
+	renderer.setScissorTest(false);
+	renderer.getClearColor(_packClearColor);
+	const prevA = renderer.getClearAlpha();
+	renderer.setClearColor(0x000000, hasAlpha ? 0 : 1);
+	renderer.clear(true, true, true);
+	renderer.setClearColor(_packClearColor, prevA);
+	rt.texture.userData.fccHasAlpha = hasAlpha;
+	rt.texture.premultipliedAlpha = false;
+	rt.texture.needsUpdate = true;
+}
 
 
 /** Sequence LRU window (mirrors editor FccMediaFrame). */
@@ -1013,14 +1039,21 @@ export function seekPackTimelineVideo(
 			ud.__fccMediaActive = false;
 			ud.__fccMediaTime = null;
 			ud.__fccTlVideoClipKey = "";
+			ud.__fccTlInRange = false;
 			(ud as { __fccTlMediaDriven?: boolean }).__fccTlMediaDriven = false;
 			ud.__fccTlMediaDrivenAt = 0;
+			// Do not reset __fccRtClearedForInactive here — samplePackTimeline parks
+			// every frame while out of range; resetting would clear the RT every tick.
+			// Flag stays false after the last in-range blit so sync clears once.
 			return;
 		}
 		ud.__fccMediaActive = true;
 		ud.__fccMediaTime = Number(mediaTimeSec) || 0;
+		ud.__fccTlInRange = true;
 		(ud as { __fccTlMediaDriven?: boolean }).__fccTlMediaDriven = true;
 		ud.__fccTlMediaDrivenAt = performance.now();
+		(ud as { __fccRtClearedForInactive?: boolean }).__fccRtClearedForInactive =
+			false;
 		if (opts?.clipKey) ud.__fccTlVideoClipKey = String(opts.clipKey);
 		samplePackMediaTexture(ud, { loop: !!opts?.loop || ud.fccVideoPlayer?.loop !== false });
 		return;
@@ -1039,6 +1072,7 @@ export function seekPackTimelineVideo(
 		ud.__fccTlVideoClipKey = "";
 		ud.__fccTlSeekTarget = undefined;
 		ud.__fccTlWantPlay = false;
+		ud.__fccMediaActive = false;
 		(ud as { __fccTlMediaDriven?: boolean }).__fccTlMediaDriven = false;
 		ud.__fccTlMediaDrivenAt = 0;
 		ud.__fccTlInRange = false;
@@ -1051,15 +1085,19 @@ export function seekPackTimelineVideo(
 		ud.__fccTlStartSeekDone = false;
 		ud.__fccTlLastCorrectionMs = 0;
 		ud.__fccTlSyncMode = "idle";
+		// Leave __fccRtClearedForInactive alone (see gif park path above).
 		video.loop = false;
 		if (!video.paused) video.pause();
 		video.muted = true;
 		video.volume = 0;
 		return;
 	}
+	ud.__fccMediaActive = true;
 	(ud as { __fccTlMediaDriven?: boolean }).__fccTlMediaDriven = true;
 	ud.__fccTlMediaDrivenAt = performance.now();
 	ud.__fccTlInRange = true;
+	(ud as { __fccRtClearedForInactive?: boolean }).__fccRtClearedForInactive =
+		false;
 
 	const rawT = (Number(mediaTimeSec) || 0) * packPlaybackRate(vp);
 	let t = rawT;
@@ -1876,10 +1914,25 @@ export function syncPackVideos(
 				// frame the timeline just chose.
 				const tlDriven = ud.__fccTlBound === true || !driveTransport;
 				const wantsAuto = packAutoplayEnabled(vp);
-				ud.__fccMediaActive = true;
+				const rtGif = targets.get(vp.targetUuid);
+				// Timeline parked outside clip: clear RT once so last frame does not linger.
+				if (tlDriven && ud.__fccMediaActive === false) {
+					const drivePark = ud as TimelineVideoDrive & {
+						__fccRtClearedForInactive?: boolean;
+					};
+					if (rtGif && !drivePark.__fccRtClearedForInactive) {
+						clearPackRenderTargetEmpty(renderer, rtGif, { hasAlpha: true });
+						drivePark.__fccRtClearedForInactive = true;
+						didBlit = true;
+					}
+					continue;
+				}
 				if (!tlDriven) {
+					ud.__fccMediaActive = true;
 					// No timeline binding: autoplay self-clocks on clip local time; else freeze.
 					ud.__fccMediaTime = wantsAuto ? (Number(timeSeconds) || 0) : 0;
+				} else if (ud.__fccMediaActive !== false) {
+					ud.__fccMediaActive = true;
 				}
 				const prevUploaded = ud.__fccMediaCache?.uploadedIndex;
 				const tex = samplePackMediaTexture(ud, { loop: vp.loop !== false });
@@ -1953,6 +2006,9 @@ export function syncPackVideos(
 				rt.texture.premultipliedAlpha = false;
 				rt.texture.needsUpdate = true;
 				if (uploaded != null) driveUd.__fccLastBlitUploadedIndex = uploaded;
+				(
+					ud as TimelineVideoDrive & { __fccRtClearedForInactive?: boolean }
+				).__fccRtClearedForInactive = false;
 				packVideoBlitStats.blit += 1;
 				didBlit = true;
 				continue;
@@ -1960,6 +2016,24 @@ export function syncPackVideos(
 			const video = ud.__fccVideo;
 			const texture = ud.__fccVideoTexture;
 			if (!video || !texture) continue;
+			const tlDrivenEarly = ud.__fccTlBound === true || !driveTransport;
+			// Timeline parked outside clip: clear RT once (opaque black) — do not
+			// keep blitting the paused HTMLVideoElement's last decoded frame.
+			if (
+				tlDrivenEarly &&
+				(ud.__fccMediaActive === false || ud.__fccTlInRange === false)
+			) {
+				const rtPark = targets.get(vp.targetUuid);
+				const drivePark = ud as TimelineVideoDrive & {
+					__fccRtClearedForInactive?: boolean;
+				};
+				if (rtPark && !drivePark.__fccRtClearedForInactive) {
+					clearPackRenderTargetEmpty(renderer, rtPark, { hasAlpha: false });
+					drivePark.__fccRtClearedForInactive = true;
+					didBlit = true;
+				}
+				continue;
+			}
 			if (video.readyState < 2) continue;
 			// Mid-seek frames are often empty; keep the last good RT until seeked.
 			if (video.seeking) {
@@ -2124,6 +2198,9 @@ export function syncPackVideos(
 		driveUdV.__fccLastBlitMediaTime = mediaT;
 		driveUdV.__fccBlitRtW = rt.width;
 		driveUdV.__fccBlitRtH = rt.height;
+		(
+			ud as TimelineVideoDrive & { __fccRtClearedForInactive?: boolean }
+		).__fccRtClearedForInactive = false;
 		packVideoBlitStats.blit += 1;
 		didBlit = true;
 	}
