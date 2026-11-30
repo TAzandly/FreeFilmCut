@@ -760,9 +760,9 @@ function FccTimelineEditor( editor ) {
 				closeContextMenu();
 				playing = false;
 				isScrubbing = false;
-				// Selection (animation clips only). Rebuild deferred to mouseup so the dragged element survives.
+				// Selection (animation + video). Rebuild deferred to mouseup so the dragged element survives.
 				let trackSelChanged = false;
-				if ( track && track.type === 'animation' ) {
+				if ( track && ( track.type === 'animation' || track.type === 'video' ) ) {
 
 					if ( ! clip.id ) clip.id = newId( 'clip_' );
 					selectedClipId = clip.id;
@@ -1082,14 +1082,24 @@ function FccTimelineEditor( editor ) {
 		const uuid = track.bindingUuid || track.videoPlayerUuid;
 		const vp = uuid ? editor.scene.getObjectByProperty( 'uuid', uuid ) : null;
 		const vd = vp ? getMediaDurationSec( vp ) : NaN;
-		track.clips.push( {
+		const duration = ( Number.isFinite( vd ) && vd > 0 ) ? vd : 1;
+		const start = findNonOverlappingStart( {
+			clips: track.clips,
+			preferStart: playTime,
+			duration,
+			fps: asset.fps,
+		} );
+		const clip = {
 			id: newId( 'clip_' ),
-			start: snapTimeToFrame( playTime, asset.fps ),
-			duration: ( Number.isFinite( vd ) && vd > 0 ) ? vd : 1,
+			start,
+			duration,
 			mediaOffset: 0,
 			loop: false,
-		} );
+		};
+		track.clips.push( clip );
+		asset.duration = Math.max( Number( asset.duration ) || 0, start + duration, computeContentDuration( asset ) );
 		selectedTrackId = track.id;
+		selectedClipId = clip.id;
 		rebuildTracksUI();
 		commitAssetEdit( true );
 
@@ -1177,14 +1187,15 @@ function FccTimelineEditor( editor ) {
 
 	}
 
-	// ---- Clip selection / clipboard / context menu ----
+	// ---- Clip selection / clipboard / context menu (animation + video) ----
 	function applyClipSelectionStyles() {
 
 		for ( const ref of clipLaneRefs ) {
 
 			for ( const b of ref.blocks ) {
 
-				const sel = b.trackType === 'animation' && !! selectedClipId && b.clip.id === selectedClipId;
+				const selectable = b.trackType === 'animation' || b.trackType === 'video';
+				const sel = selectable && !! selectedClipId && b.clip.id === selectedClipId;
 				b.el.style.outline = sel ? '2px solid #6af' : '';
 				b.el.style.outlineOffset = sel ? '-1px' : '';
 
@@ -1194,12 +1205,12 @@ function FccTimelineEditor( editor ) {
 
 	}
 
-	function findSelectedAnimClip() {
+	function findSelectedClip() {
 
 		if ( ! asset || ! selectedClipId ) return null;
 		for ( const track of asset.tracks || [] ) {
 
-			if ( track.type !== 'animation' ) continue;
+			if ( track.type !== 'animation' && track.type !== 'video' ) continue;
 			const clip = ( track.clips || [] ).find( ( c ) => c.id === selectedClipId );
 			if ( clip ) return { track, clip };
 
@@ -1208,45 +1219,85 @@ function FccTimelineEditor( editor ) {
 
 	}
 
-	function copySelectedAnimClip() {
+	function clipboardMatchesTrack( track ) {
 
-		const found = findSelectedAnimClip();
+		return !! clipClipboard && !! track && clipClipboard.kind === track.type;
+
+	}
+
+	function copySelectedClip() {
+
+		const found = findSelectedClip();
 		if ( ! found ) return false;
 		const c = found.clip;
+		const kind = found.track.type;
 		// No id / start: those are assigned on paste.
-		clipClipboard = {
-			animId: c.animId,
-			animPath: c.animPath || '',
-			duration: Math.max( 0.01, Number( c.duration ) || 0.1 ),
-			loop: !! c.loop,
-			clipLocalOffset: Number( c.clipLocalOffset ) || 0,
-		};
+		if ( kind === 'animation' ) {
+
+			clipClipboard = {
+				kind: 'animation',
+				animId: c.animId,
+				animPath: c.animPath || '',
+				duration: Math.max( 0.01, Number( c.duration ) || 0.1 ),
+				loop: !! c.loop,
+				clipLocalOffset: Number( c.clipLocalOffset ) || 0,
+			};
+
+		} else if ( kind === 'video' ) {
+
+			clipClipboard = {
+				kind: 'video',
+				duration: Math.max( 0.01, Number( c.duration ) || 0.1 ),
+				loop: !! c.loop,
+				mediaOffset: Number( c.mediaOffset ) || 0,
+			};
+
+		} else {
+
+			return false;
+
+		}
 		return true;
 
 	}
 
-	/** @param {object} [targetTrack] animation track to paste into (default: selected / last animation track) */
-	function pasteAnimClipAtPlayhead( targetTrack ) {
+	/** @param {object} [targetTrack] track to paste into (must match clipboard kind) */
+	function pasteClipAtPlayhead( targetTrack ) {
 
 		if ( ! clipClipboard || ! asset || ! object ) return false;
-		const track = ( targetTrack && targetTrack.type === 'animation' ) ? targetTrack : getSelectedAnimTrack();
-		if ( ! track ) return false;
+		let track = targetTrack && clipboardMatchesTrack( targetTrack ) ? targetTrack : null;
+		if ( ! track ) {
+
+			if ( clipClipboard.kind === 'animation' ) track = getSelectedAnimTrack();
+			else if ( clipClipboard.kind === 'video' ) track = getSelectedVideoTrack();
+
+		}
+		if ( ! track || ! clipboardMatchesTrack( track ) ) return false;
 		if ( ! track.clips ) track.clips = [];
+		const duration = Math.max( 0.01, Number( clipClipboard.duration ) || 0.1 );
 		const start = findNonOverlappingStart( {
 			clips: track.clips,
 			preferStart: playTime,
-			duration: clipClipboard.duration,
+			duration,
 			fps: asset.fps,
 		} );
 		const newClip = {
 			id: newId( 'clip_' ),
 			start,
-			duration: clipClipboard.duration,
-			animId: clipClipboard.animId,
-			animPath: clipClipboard.animPath,
-			clipLocalOffset: clipClipboard.clipLocalOffset,
-			loop: clipClipboard.loop,
+			duration,
+			loop: !! clipClipboard.loop,
 		};
+		if ( clipClipboard.kind === 'animation' ) {
+
+			newClip.animId = clipClipboard.animId;
+			newClip.animPath = clipClipboard.animPath || '';
+			newClip.clipLocalOffset = Number( clipClipboard.clipLocalOffset ) || 0;
+
+		} else {
+
+			newClip.mediaOffset = Number( clipClipboard.mediaOffset ) || 0;
+
+		}
 		track.clips.push( newClip );
 		asset.duration = Math.max( Number( asset.duration ) || 0, start + newClip.duration, computeContentDuration( asset ) );
 		selectedTrackId = track.id;
@@ -1257,9 +1308,9 @@ function FccTimelineEditor( editor ) {
 
 	}
 
-	function deleteSelectedAnimClip() {
+	function deleteSelectedClip() {
 
-		const found = findSelectedAnimClip();
+		const found = findSelectedClip();
 		if ( ! found ) return false;
 		found.track.clips = found.track.clips.filter( ( c ) => c !== found.clip );
 		selectedClipId = null;
@@ -1321,36 +1372,39 @@ function FccTimelineEditor( editor ) {
 
 	}
 
-	function onAnimClipContextMenu( e, track, clip ) {
+	function onClipContextMenu( e, track, clip ) {
 
 		e.preventDefault();
 		e.stopPropagation();
+		if ( track.type !== 'animation' && track.type !== 'video' ) return;
 		if ( ! clip.id ) clip.id = newId( 'clip_' );
 		selectedClipId = clip.id;
 		selectedTrackId = track.id;
 		// Do not rebuildTracksUI here — destroying the lane mid-contextmenu can
 		// drop the custom menu and let the browser menu win on some browsers.
 		applyClipSelectionStyles();
+		const canPaste = clipboardMatchesTrack( track );
 		showContextMenu( e, [
-			{ label: T( '\u590d\u5236', 'Copy' ), onClick: () => copySelectedAnimClip() },
-			{ label: T( '\u7c98\u8d34', 'Paste' ), disabled: ! clipClipboard, onClick: () => pasteAnimClipAtPlayhead( track ) },
-			{ label: T( '\u5220\u9664', 'Delete' ), onClick: () => deleteSelectedAnimClip() },
+			{ label: T( '\u590d\u5236', 'Copy' ), onClick: () => copySelectedClip() },
+			{ label: T( '\u7c98\u8d34', 'Paste' ), disabled: ! canPaste, onClick: () => pasteClipAtPlayhead( track ) },
+			{ label: T( '\u5220\u9664', 'Delete' ), onClick: () => deleteSelectedClip() },
 		] );
 
 	}
 
-	function onAnimLaneContextMenu( e, track ) {
+	function onLaneContextMenu( e, track ) {
 
 		e.preventDefault();
 		e.stopPropagation();
-		if ( ! clipClipboard ) {
+		if ( track.type !== 'animation' && track.type !== 'video' ) return;
+		if ( ! clipboardMatchesTrack( track ) ) {
 
 			closeContextMenu();
 			return;
 
 		}
 		showContextMenu( e, [
-			{ label: T( '\u7c98\u8d34', 'Paste' ), onClick: () => pasteAnimClipAtPlayhead( track ) },
+			{ label: T( '\u7c98\u8d34', 'Paste' ), onClick: () => pasteClipAtPlayhead( track ) },
 		] );
 
 	}
@@ -1394,9 +1448,9 @@ function FccTimelineEditor( editor ) {
 		const mod = e.ctrlKey || e.metaKey;
 		const key = ( e.key || '' ).toLowerCase();
 		let handled = false;
-		if ( mod && ! e.altKey && key === 'c' ) handled = copySelectedAnimClip();
-		else if ( mod && ! e.altKey && key === 'v' ) handled = pasteAnimClipAtPlayhead();
-		else if ( ! mod && ( e.key === 'Delete' || e.key === 'Backspace' ) ) handled = deleteSelectedAnimClip();
+		if ( mod && ! e.altKey && key === 'c' ) handled = copySelectedClip();
+		else if ( mod && ! e.altKey && key === 'v' ) handled = pasteClipAtPlayhead();
+		else if ( ! mod && ( e.key === 'Delete' || e.key === 'Backspace' ) ) handled = deleteSelectedClip();
 		if ( handled ) {
 
 			e.preventDefault();
@@ -1538,9 +1592,9 @@ function FccTimelineEditor( editor ) {
 
 			const laneRef = { laneEl, blocks: [] };
 			clipLaneRefs.push( laneRef );
-			if ( tr.type === 'animation' ) {
+			if ( tr.type === 'animation' || tr.type === 'video' ) {
 
-				laneEl.addEventListener( 'contextmenu', ( e ) => onAnimLaneContextMenu( e, tr ) );
+				laneEl.addEventListener( 'contextmenu', ( e ) => onLaneContextMenu( e, tr ) );
 
 			}
 			const colors = clipBlockColor( tr.type );
@@ -1596,9 +1650,9 @@ function FccTimelineEditor( editor ) {
 				layoutClipBlock( blockEl, clip, laneW0 );
 				bindClipBlockDrag( blockEl, clip, startNum, durNum, laneEl, tr );
 				laneRef.blocks.push( { el: blockEl, clip, trackType: tr.type, startNum, durNum } );
-				if ( tr.type === 'animation' ) {
+				if ( tr.type === 'animation' || tr.type === 'video' ) {
 
-					blockEl.addEventListener( 'contextmenu', ( e ) => onAnimClipContextMenu( e, tr, clip ) );
+					blockEl.addEventListener( 'contextmenu', ( e ) => onClipContextMenu( e, tr, clip ) );
 
 				}
 
