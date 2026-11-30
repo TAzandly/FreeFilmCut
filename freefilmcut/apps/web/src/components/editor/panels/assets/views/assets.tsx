@@ -149,7 +149,9 @@ export function MediaView() {
 	};
 
 	const filteredMediaItems = useMemo(() => {
-		const filtered = mediaFiles.filter((item) => !item.ephemeral);
+		const filtered = mediaFiles.filter(
+			(item) => !item.ephemeral && item.role !== "smartMatte",
+		);
 
 		filtered.sort((a, b) => {
 			let valueA: string | number;

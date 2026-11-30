@@ -1,7 +1,7 @@
 # Smart Matte (智能抠像) Design
 
 **Date:** 2026-11-30  
-**Status:** Approved for spec review  
+**Status:** Implemented (v1)  
 **Model:** BiRefNet_lite-512 fp16 (ONNX), GPU via ONNX Runtime DirectML  
 **Out of scope (v1):** realtime per-frame scrub matting, brush refine / custom matte paint, stacking chroma-key + smart matte
 
