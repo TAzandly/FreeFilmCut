@@ -24,6 +24,7 @@ import { getEffectDescriptor } from './postprocessing/PostProcessRegistry.js?v=f
 import { registerBuiltinEffects } from './postprocessing/BuiltinEffects.js?v=fcc-ui-124';
 import { normalizeStickerMotion } from './sticker-motion/StickerMotion.js?v=fcc-ui-106';
 import { buildTextAnimPack } from './TextAnimPackExporter.js?v=fcc-ui-164';
+import { normalizeAnimationTracksInAsset } from './timeline/FccTimelineCore.js?v=fcc-ui-250';
 
 registerBuiltinEffects();
 
@@ -2428,6 +2429,14 @@ void main() {
 				loop: ud.loop === 'loop' ? 'loop' : 'clamp',
 				tracks: [],
 			};
+
+		}
+		const norm = normalizeAnimationTracksInAsset( asset );
+		if ( norm.changed ) {
+
+			console.warn( '[FreeFilmCut] normalized overlapping animation clips before pack export', object.name );
+			asset = norm.asset;
+			object.__fccTimelineAsset = asset;
 
 		}
 		const safe = slugify( asset.name || object.name || 'timeline' ) || 'timeline';

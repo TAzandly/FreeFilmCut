@@ -1,5 +1,5 @@
 import { UIPanel, UIRow, UIText, UINumber, UISelect, UICheckbox, UIButton } from './libs/ui.js';
-import { TL_KEY, isFccTimeline } from './timeline/FccTimelineCore.js?v=fcc-ui-107';
+import { TL_KEY, isFccTimeline } from './timeline/FccTimelineCore.js?v=fcc-ui-250';
 
 function SidebarObjectTimeline( editor ) {
 	const signals = editor.signals;

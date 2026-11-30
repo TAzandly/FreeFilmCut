@@ -1,4 +1,9 @@
-import { TIMELINE_FORMAT, TL_KEY, createEmptyTimelineAsset } from './FccTimelineCore.js?v=fcc-ui-107';
+import {
+	TIMELINE_FORMAT,
+	TL_KEY,
+	createEmptyTimelineAsset,
+	normalizeAnimationTracksInAsset,
+} from './FccTimelineCore.js?v=fcc-ui-250';
 
 function slugify( name ) {
 
@@ -23,6 +28,13 @@ export async function saveTimelineAsset( editor, object, asset ) {
 	const safe = slugify( asset.name || object.name || 'timeline' );
 	const filename = safe + '.timeline.json';
 	asset.format = TIMELINE_FORMAT;
+	const { asset: normalized, changed } = normalizeAnimationTracksInAsset( asset );
+	if ( changed ) {
+
+		console.warn( '[FreeFilmCut] normalized overlapping animation clips before timeline save' );
+		Object.assign( asset, normalized );
+
+	}
 	const body = JSON.stringify( asset, null, 2 );
 	const ok = await pf.saveBlob( 'assets/timelines', filename, body );
 	if ( ! ok ) throw new Error( 'Failed to save timeline' );
@@ -52,6 +64,13 @@ export async function loadTimelineAsset( editor, object ) {
 		if ( ! asset || asset.format !== TIMELINE_FORMAT ) {
 
 			return createEmptyTimelineAsset( object.name );
+
+		}
+		const { asset: normalized, changed } = normalizeAnimationTracksInAsset( asset );
+		if ( changed ) {
+
+			console.warn( '[FreeFilmCut] normalized overlapping animation clips after timeline load' );
+			Object.assign( asset, normalized );
 
 		}
 		return asset;

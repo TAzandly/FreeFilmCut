@@ -7,7 +7,7 @@ import { MultiCmdsCommand } from './commands/MultiCmdsCommand.js';
 import { MoveObjectCommand } from './commands/MoveObjectCommand.js';
 import { createUICanvas, createUIImage, createUIText, findCanvasParent } from './ui/UIFactory.js?v=fcc-ui-179';
 import { createRenderTextureObject, createVideoPlayerObject } from './media/FccVideo.js?v=fcc-ui-207';
-import { createTimelineObject } from './timeline/FccTimelineCore.js?v=fcc-ui-107';
+import { createTimelineObject } from './timeline/FccTimelineCore.js?v=fcc-ui-250';
 
 import { FontLoader } from 'three/addons/loaders/FontLoader.js';
 import { TextGeometry } from 'three/addons/geometries/TextGeometry.js';
