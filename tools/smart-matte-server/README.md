@@ -32,8 +32,16 @@ uvicorn smart_matte_server.app:app --host 127.0.0.1 --port 39201
 - `GET /health` — service and execution provider info
 - `POST /v1/matte/image` — multipart field `file`; returns PNG grayscale matte
 
+### Video jobs (async)
+
+Requires `ffmpeg` and `ffprobe` on `PATH`. Only one GPU matte job runs at a time; a second `POST` returns **409**.
+
+- `POST /v1/matte/video` — multipart field `file` (max ~2GB); returns `{ "jobId": "..." }`
+- `GET /v1/jobs/{id}` — `{ status, current, total, etaMs?, error?, downloadUrl? }`
+- `GET /v1/jobs/{id}/result` — grayscale matte MP4 (H.264 yuv420p, alpha in Y) when `status` is `completed`
+
 ## Tests
 
 ```bash
-pytest tests/test_infer_preprocess.py -v
+pytest tests/ -v
 ```

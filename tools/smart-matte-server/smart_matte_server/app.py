@@ -75,24 +75,33 @@ async def matte_video(
             detail="another GPU matte job is already running",
         )
 
-    job = _job_store.get(job_id)
-    if not job or not job.work_dir:
-        _job_store.release_gpu(job_id)
-        raise HTTPException(status_code=500, detail="failed to create job")
+    scheduled = False
+    try:
+        job = _job_store.get(job_id)
+        if not job or not job.work_dir:
+            raise HTTPException(status_code=500, detail="failed to create job")
 
-    input_path = job.work_dir / "input.bin"
-    suffix = Path(file.filename or "upload.mp4").suffix or ".mp4"
-    input_path = job.work_dir / f"input{suffix}"
-    input_path.write_bytes(data)
+        suffix = Path(file.filename or "upload.mp4").suffix or ".mp4"
+        input_path = job.work_dir / f"input{suffix}"
+        input_path.write_bytes(data)
 
-    background_tasks.add_task(
-        run_video_matte_job,
-        _job_store,
-        job_id,
-        input_path,
-        get_model(),
-    )
-    return {"jobId": job_id}
+        background_tasks.add_task(
+            run_video_matte_job,
+            _job_store,
+            job_id,
+            input_path,
+            get_model(),
+        )
+        scheduled = True
+        return {"jobId": job_id}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    finally:
+        if not scheduled:
+            _job_store.release_gpu(job_id)
+            _job_store.delete(job_id)
 
 
 @app.get("/v1/jobs/{job_id}")

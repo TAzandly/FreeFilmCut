@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from threading import Lock
 
 import numpy as np
 import onnxruntime as ort
@@ -34,14 +35,16 @@ class MatteModel:
         )
         self.input_name = self.session.get_inputs()[0].name
         self.providers = self.session.get_providers()
+        self._inference_lock = Lock()
 
     def matte(self, img: Image.Image) -> Image.Image:
-        feed = {self.input_name: preprocess_rgb(img)}
-        out = self.session.run(None, feed)[0]
-        x = np.squeeze(out).astype(np.float32)
-        x = 1.0 / (1.0 + np.exp(-np.clip(x, -40, 40)))
-        matte = Image.fromarray((np.clip(x, 0, 1) * 255).astype(np.uint8), mode="L")
-        return matte.resize(img.size, Image.BILINEAR)
+        with self._inference_lock:
+            feed = {self.input_name: preprocess_rgb(img)}
+            out = self.session.run(None, feed)[0]
+            x = np.squeeze(out).astype(np.float32)
+            x = 1.0 / (1.0 + np.exp(-np.clip(x, -40, 40)))
+            matte = Image.fromarray((np.clip(x, 0, 1) * 255).astype(np.uint8), mode="L")
+            return matte.resize(img.size, Image.BILINEAR)
 
 
 def default_model_path() -> Path:
