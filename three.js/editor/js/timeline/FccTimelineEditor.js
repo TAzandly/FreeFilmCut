@@ -60,9 +60,9 @@ function FccTimelineEditor( editor ) {
 		let dragOffY = 0;
 		let openToken = 0;
 		let selectedTrackId = '';
-		/** Selected animation clip id (animation tracks only). */
+		/** Selected clip id (animation or video tracks). */
 		let selectedClipId = null;
-		/** @type {{ animId: string, animPath: string, duration: number, loop: boolean, clipLocalOffset: number }|null} */
+		/** @type {{ kind: 'animation'|'video', duration: number, loop: boolean, animId?: string, animPath?: string, clipLocalOffset?: number, mediaOffset?: number }|null} */
 		let clipClipboard = null;
 		/** @type {{ mode: string, clip: object, track: object|null, trackSelChanged: boolean, el: HTMLElement, startNum: object, durNum: object, laneEl: HTMLElement, originStart: number, originDur: number, originClientX: number, endFixed: number }|null} */
 		let clipDrag = null;
