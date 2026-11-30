@@ -9,6 +9,7 @@
  * 4. pointer-up `commitPreview` lands the overlay into the project once
  */
 
+import type { MediaAsset } from "@/media/types";
 import type { TimelineElement } from "@/timeline";
 import {
 	patchElementNodes,
@@ -20,6 +21,7 @@ type CanvasSize = { width: number; height: number };
 type BoundScene = {
 	cache: SceneNodeCache;
 	getCanvasSize: () => CanvasSize;
+	getMediaMap: () => Map<string, MediaAsset>;
 };
 
 let boundScene: BoundScene | null = null;
@@ -60,11 +62,13 @@ export function hasLiveParamPreviewElement({
 export function bindLiveParamPreviewScene({
 	cache,
 	getCanvasSize,
+	getMediaMap,
 }: {
 	cache: SceneNodeCache;
 	getCanvasSize: () => CanvasSize;
+	getMediaMap: () => Map<string, MediaAsset>;
 }): () => void {
-	boundScene = { cache, getCanvasSize };
+	boundScene = { cache, getCanvasSize, getMediaMap };
 	return () => {
 		if (boundScene?.cache === cache) {
 			boundScene = null;
@@ -90,6 +94,7 @@ export function applyLiveParamPreview({
 		nodes: entry.nodes,
 		element,
 		canvasSize: boundScene.getCanvasSize(),
+		mediaMap: boundScene.getMediaMap(),
 	});
 	entry.element = element;
 

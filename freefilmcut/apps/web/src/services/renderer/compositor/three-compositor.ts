@@ -5,6 +5,10 @@ import {
 	installChromaKeyPatch,
 } from "./chroma-key-material";
 import {
+	applySmartMatteToMaterial,
+	installSmartMattePatch,
+} from "./smart-matte-material";
+import {
 	applyColorCorrectionToMaterial,
 	applyColorGradeToMaterial,
 	installColorGradePatch,
@@ -4177,6 +4181,7 @@ class ThreeCompositor {
 		 * layer with a uniform write — no recompile, no extra pass.
 		 */
 			installChromaKeyPatch({ material });
+			installSmartMattePatch({ material });
 			// After keyer: Basic grade sees keyed RGB. Before blend (gl_FragColor).
 			installColorGradePatch({ material });
 			// Chained after the keyer patch: blend modes evaluate on gl_FragColor
@@ -4277,9 +4282,24 @@ class ThreeCompositor {
 			 * A pooled mesh reused for an un-keyed layer is explicitly turned off
 			 * here — otherwise the previous tenant's keyer would leak into it.
 			 */
+			const smartMatteEntry = item.smartMatteTextureId
+				? this.cache.get(item.smartMatteTextureId)
+				: null;
+			if (smartMatteEntry?.texture) {
+				// Matte is linear coverage in R; sRGB decode would warp soft edges.
+				if (smartMatteEntry.texture.colorSpace !== THREE.NoColorSpace) {
+					smartMatteEntry.texture.colorSpace = THREE.NoColorSpace;
+					smartMatteEntry.texture.needsUpdate = true;
+				}
+			}
+			applySmartMatteToMaterial({
+				material,
+				smartMatte: item.smartMatte,
+				matteMap: smartMatteEntry?.texture ?? null,
+			});
 			applyChromaKeyToMaterial({
 				material,
-				chromaKey: item.chromaKey,
+				chromaKey: item.smartMatteTextureId ? null : item.chromaKey,
 				// 边缘柔化 blurs the matte in texel space, so the keyer needs the
 				// source texture's size. `entry` carries it for both the rendered
 				// and the external path.

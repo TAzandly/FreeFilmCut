@@ -29,6 +29,10 @@ import {
 } from "@/text/measure-element";
 import { resolveColorAtTime, resolveOpacityAtTime } from "@/animation/values";
 import { resolveChromaKeyAtTime } from "@/chroma-key";
+import {
+	isSmartMatteCompositorReady,
+	type SmartMatteSettings,
+} from "@/smart-matte/settings";
 import { resolveColorCorrectionAtTime } from "@/color-correction";
 import {
 	isColorGradeIdentity,
@@ -68,8 +72,10 @@ import { StickerNode, loadStickerSource } from "./nodes/sticker-node";
 import { TextNode, type ResolvedTextNodeState } from "./nodes/text-node";
 import { VideoNode } from "./nodes/video-node";
 import type {
+	ResolvedSmartMatteFrame,
 	ResolvedVisualNodeState,
 	ResolvedVisualSourceNodeState,
+	SmartMatteSourceBinding,
 	VisualNodeParams,
 } from "./nodes/visual-node";
 
@@ -201,6 +207,50 @@ function resolveEffectPassGroups({
 		});
 }
 
+function resolveActiveSmartMatte({
+	params,
+}: {
+	params: VisualNodeParams;
+}): SmartMatteSettings | null {
+	const smartMatte = params.smartMatte;
+	return isSmartMatteCompositorReady(smartMatte) ? (smartMatte ?? null) : null;
+}
+
+async function resolveSmartMatteFrame({
+	binding,
+	sourceTimeTicks,
+	streamKey,
+}: {
+	binding: SmartMatteSourceBinding;
+	sourceTimeTicks: number;
+	streamKey: string | undefined;
+}): Promise<ResolvedSmartMatteFrame | null> {
+	if (binding.type === "video") {
+		const frame = await videoCache.getFrameAt({
+			mediaId: binding.matteAssetId,
+			file: binding.file,
+			time: mediaTimeToSeconds({
+				time: roundMediaTime({ time: sourceTimeTicks }),
+			}),
+			streamKey: streamKey ? `${streamKey}:smart-matte` : undefined,
+		});
+		if (!frame) return null;
+		return {
+			source: frame.canvas,
+			width: frame.canvas.width,
+			height: frame.canvas.height,
+			frameKey: `${binding.matteAssetId}@${frame.timestamp}`,
+		};
+	}
+
+	const matte = await loadImageSource({ url: binding.url });
+	return {
+		source: matte.source,
+		width: matte.width,
+		height: matte.height,
+	};
+}
+
 function resolveVisualState({
 	params,
 	context,
@@ -261,6 +311,8 @@ function resolveVisualState({
 				})
 			: null;
 
+		const smartMatte = resolveActiveSmartMatte({ params });
+
 		return {
 			localTime,
 			transform,
@@ -278,13 +330,15 @@ function resolveVisualState({
 			 * keyframable. Returns `null` for un-keyed clips so the compositor can
 			 * skip the branch entirely.
 			 */
-			chromaKey: params.chromaKey
-				? resolveChromaKeyAtTime({
-						base: params.chromaKey,
-						animations: params.animations,
-						localTime,
-					})
-				: null,
+			chromaKey:
+				smartMatte || !params.chromaKey
+					? null
+					: resolveChromaKeyAtTime({
+							base: params.chromaKey,
+							animations: params.animations,
+							localTime,
+						}),
+			smartMatte,
 			/** Null when grade is identity so the material patch stays off. */
 			colorGrade:
 				colorGrade && !isColorGradeIdentity({ grade: colorGrade })
@@ -336,6 +390,7 @@ async function resolveOwnedCutTransition({
 			opacity: node.params.opacity,
 			effectPasses: [],
 			chromaKey: null,
+			smartMatte: null,
 			colorGrade: null,
 			colorCorrection: null,
 			beauty: null,
@@ -398,12 +453,22 @@ async function resolveVideoNode({
 		return null;
 	}
 
+	let smartMatteFrame: ResolvedSmartMatteFrame | null = null;
+	if (visualState.smartMatte && node.params.smartMatteSource) {
+		smartMatteFrame = await resolveSmartMatteFrame({
+			binding: node.params.smartMatteSource,
+			sourceTimeTicks,
+			streamKey,
+		});
+	}
+
 	return {
 		...visualState,
 		source: frame.canvas,
 		sourceWidth: frame.canvas.width,
 		sourceHeight: frame.canvas.height,
 		sourceFrameKey: `${streamKey ?? node.params.mediaId}@${frame.timestamp}`,
+		smartMatteFrame,
 	};
 }
 
@@ -431,11 +496,27 @@ async function resolveImageNode({
 		return null;
 	}
 
+	let smartMatteFrame: ResolvedSmartMatteFrame | null = null;
+	if (visualState.smartMatte && node.params.smartMatteSource) {
+		smartMatteFrame = await resolveSmartMatteFrame({
+			binding: node.params.smartMatteSource,
+			sourceTimeTicks: getMappedSourceTime({
+				clipTime: context.time - node.params.timeOffset,
+				clipDuration: node.params.duration,
+				trimStart: node.params.trimStart,
+				retime: node.params.retime,
+				reversed: node.params.reversed === true,
+			}),
+			streamKey: node.params.elementId,
+		});
+	}
+
 	return {
 		...visualState,
 		source: source.source,
 		sourceWidth: source.width,
 		sourceHeight: source.height,
+		smartMatteFrame,
 	};
 }
 

@@ -118,6 +118,17 @@ export function clampPercent({ value }: { value: number }): number {
 	return Math.min(100, Math.max(0, value));
 }
 
+/** True when the compositor should sample a baked matte into layer alpha. */
+export function isSmartMatteCompositorReady(
+	settings: SmartMatteSettings | null | undefined,
+): boolean {
+	return Boolean(
+		settings?.enabled &&
+			settings.status === "ready" &&
+			settings.matteAssetId,
+	);
+}
+
 function readNumber({
 	value,
 	fallback,

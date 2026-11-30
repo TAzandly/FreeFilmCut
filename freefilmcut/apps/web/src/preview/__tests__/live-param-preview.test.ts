@@ -46,9 +46,11 @@ describe("live-param-preview", () => {
 			deps: [],
 			nodes: [node],
 			element,
+			mediaFrameDeps: [],
 		});
 
 		const unbind = bindLiveParamPreviewScene({
+			getMediaMap: () => new Map(),
 			cache,
 			getCanvasSize: () => ({ width: 1920, height: 1080 }),
 		});
@@ -85,6 +87,7 @@ describe("live-param-preview", () => {
 			nodes: [node],
 			element,
 			canvasSize: { width: 100, height: 100 },
+			mediaMap: new Map(),
 		});
 		expect(node.params.effectParams).toEqual({ intensity: 0.5 });
 	});

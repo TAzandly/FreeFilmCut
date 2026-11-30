@@ -25,6 +25,11 @@ import {
 } from "@/rendering";
 import { buildCutTransitionBindings } from "./cut-transition";
 import { readChromaKeyFromParams } from "@/chroma-key";
+import {
+	isSmartMatteCompositorReady,
+	readSmartMatteFromParams,
+} from "@/smart-matte/settings";
+import type { SmartMatteSourceBinding } from "./nodes/visual-node";
 import { invalidateBeautyClip, resolveBeautyFromParams } from "@/beauty";
 import { readColorCorrectionFromParams } from "@/color-correction";
 import { readColorGradeFromParams } from "@/color-grade";
@@ -55,6 +60,38 @@ function buildChromaKeyParam({
 }): { chromaKey?: import("@/chroma-key").ChromaKeySettings } {
 	const chromaKey = readChromaKeyFromParams({ params: element.params });
 	return chromaKey.enabled ? { chromaKey } : {};
+}
+
+function buildSmartMatteParam({
+	element,
+	mediaMap,
+}: {
+	element: { params: import("@/params").ParamValues };
+	mediaMap: Map<string, MediaAsset>;
+}): {
+	smartMatte?: import("@/smart-matte/settings").SmartMatteSettings;
+	smartMatteSource?: SmartMatteSourceBinding;
+} {
+	const smartMatte = readSmartMatteFromParams({ params: element.params });
+	if (!isSmartMatteCompositorReady(smartMatte)) {
+		return {};
+	}
+	const asset = mediaMap.get(smartMatte.matteAssetId ?? "");
+	if (!asset?.file || !asset?.url) {
+		return {};
+	}
+	if (asset.type !== "image" && asset.type !== "video") {
+		return {};
+	}
+	return {
+		smartMatte,
+		smartMatteSource: {
+			matteAssetId: smartMatte.matteAssetId as string,
+			url: asset.url,
+			file: asset.file,
+			type: asset.type,
+		},
+	};
 }
 
 /**
@@ -154,6 +191,10 @@ function getMediaFrameDeps({
 	mediaMap: Map<string, MediaAsset>;
 }): unknown[] {
 	if (element.type !== "video" && element.type !== "image") return [];
+	const smartMatte = readSmartMatteFromParams({ params: element.params });
+	const matteAsset = smartMatte.matteAssetId
+		? mediaMap.get(smartMatte.matteAssetId)
+		: null;
 	return [
 		element.mediaId,
 		mediaMap.get(element.mediaId),
@@ -163,6 +204,10 @@ function getMediaFrameDeps({
 		element.type === "video" && element.retime
 			? JSON.stringify(element.retime)
 			: null,
+		smartMatte.enabled,
+		smartMatte.status,
+		smartMatte.matteAssetId,
+		matteAsset,
 	];
 }
 
@@ -251,10 +296,12 @@ export function patchElementNodes({
 	nodes,
 	element,
 	canvasSize,
+	mediaMap,
 }: {
 	nodes: AnyBaseNode[];
 	element: TimelineElement;
 	canvasSize: TCanvasSize;
+	mediaMap: Map<string, MediaAsset>;
 }): void {
 	for (const node of nodes) {
 		if (
@@ -279,6 +326,13 @@ export function patchElementNodes({
 			p.masks = element.masks ?? [];
 			p.mediaAnims = element.mediaAnims;
 			p.chromaKey = buildChromaKeyParam({ element }).chromaKey;
+			const smartMatteBind = buildSmartMatteParam({ element, mediaMap });
+			p.smartMatte = readSmartMatteFromParams({ params: element.params });
+			if (smartMatteBind.smartMatteSource) {
+				p.smartMatteSource = smartMatteBind.smartMatteSource;
+			} else {
+				delete p.smartMatteSource;
+			}
 			p.colorGrade = buildColorGradeParam({ element }).colorGrade;
 			p.colorCorrection = buildColorCorrectionParam({ element }).colorCorrection;
 			p.beauty = buildBeautyParam({ element }).beauty;
@@ -434,7 +488,7 @@ function buildTrackNodes({
 				cache.elements.set(element.id, entry);
 			} else if (entry.element !== element) {
 				// New element object, same structure — Basic/HSL scrub, opacity, …
-				patchElementNodes({ nodes: entry.nodes, element, canvasSize });
+				patchElementNodes({ nodes: entry.nodes, element, canvasSize, mediaMap });
 				entry.element = element;
 				entry.mediaFrameDeps = mediaFrameDeps;
 				cache.paramsPatched = true;
@@ -524,6 +578,7 @@ function buildElementNodes({
 								masks: element.masks ?? [],
 								mediaAnims: element.mediaAnims,
 								...buildChromaKeyParam({ element }),
+								...buildSmartMatteParam({ element, mediaMap }),
 								...buildColorGradeParam({ element }),
 								...buildColorCorrectionParam({ element }),
 								...buildBeautyParam({ element }),
@@ -554,6 +609,7 @@ function buildElementNodes({
 								masks: element.masks ?? [],
 								mediaAnims: element.mediaAnims,
 								...buildChromaKeyParam({ element }),
+								...buildSmartMatteParam({ element, mediaMap }),
 								...buildColorGradeParam({ element }),
 								...buildColorCorrectionParam({ element }),
 								...buildBeautyParam({ element }),

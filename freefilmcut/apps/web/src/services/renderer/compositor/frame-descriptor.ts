@@ -354,6 +354,23 @@ async function collectVisualSourceNode({
 				: (node.resolved as ResolvedVisualSourceNodeState).sourceFrameKey,
 	});
 
+	let smartMatteTextureId: string | undefined;
+	if (
+		(node instanceof VideoNode || node instanceof ImageNode) &&
+		node.resolved.smartMatteFrame
+	) {
+		const matte = node.resolved.smartMatteFrame;
+		smartMatteTextureId = `${path}:smart-matte`;
+		textures.set(smartMatteTextureId, {
+			kind: "external",
+			id: smartMatteTextureId,
+			source: matte.source,
+			width: matte.width,
+			height: matte.height,
+			frameKey: matte.frameKey,
+		});
+	}
+
 	const transform = computeVisualTransform({
 		renderer,
 		resolved: node.resolved,
@@ -410,6 +427,12 @@ async function collectVisualSourceNode({
 		// Undefined (not null) for un-keyed layers: the descriptor is rebuilt
 		// every frame, so keeping the field absent keeps it out of the shape.
 		...(node.resolved.chromaKey ? { chromaKey: node.resolved.chromaKey } : {}),
+		...(smartMatteTextureId
+			? {
+					smartMatteTextureId,
+					smartMatte: node.resolved.smartMatte,
+				}
+			: {}),
 		...(node.resolved.colorGrade
 			? { colorGrade: node.resolved.colorGrade }
 			: {}),

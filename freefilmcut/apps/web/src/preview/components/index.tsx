@@ -137,8 +137,9 @@ function RenderTreeController() {
 		return bindLiveParamPreviewScene({
 			cache: sceneCacheRef.current,
 			getCanvasSize: () => ({ width, height }),
+			getMediaMap: () => new Map(mediaAssets.map((asset) => [asset.id, asset])),
 		});
-	}, [width, height]);
+	}, [width, height, mediaAssets]);
 
 	/**
 	 * Was `useDeepCompareEffect`, which is a tax paid on EVERY render, not just

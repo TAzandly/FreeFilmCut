@@ -2,6 +2,7 @@ import { BaseNode } from "./base-node";
 import type { BackgroundFillSettings } from "@/background/fill";
 import type { ClipBeautyParams } from "@/beauty";
 import type { ChromaKeySettings } from "@/chroma-key";
+import type { SmartMatteSettings } from "@/smart-matte/settings";
 import type {
 	ColorCorrectionSettings,
 	ResolvedColorCorrection,
@@ -30,6 +31,10 @@ export interface VisualNodeParams {
 	masks?: Mask[];
 	/** Base (un-animated) keyer settings, sampled per frame in `resolve`. */
 	chromaKey?: ChromaKeySettings;
+	/** Smart matte settings; compositor-ready when status is `ready`. */
+	smartMatte?: SmartMatteSettings;
+	/** Baked matte media bound from `smartMatte.matteAssetId` in scene-build. */
+	smartMatteSource?: SmartMatteSourceBinding;
 	/** Base grade; sampled per frame in `resolve` (keyframes). */
 	colorGrade?: ColorGradeSettings;
 	/** Base correction; sampled per frame in `resolve` (intensity keyframes). */
@@ -47,6 +52,8 @@ export interface ResolvedVisualNodeState {
 	effectPasses: EffectPass[][];
 	/** Keyer sampled at `localTime`; null when the clip has no keyer. */
 	chromaKey: ChromaKeySettings | null;
+	/** Active smart matte; null when disabled or matte not ready. */
+	smartMatte: SmartMatteSettings | null;
 	/** Full grade at `localTime`; null when identity (skip shader). */
 	colorGrade: ColorGradeSettings | null;
 	/** Active correction at `localTime`; null when disabled or unanalyzed. */
@@ -92,6 +99,20 @@ export type CutTransitionComposite = {
 	to: CutTransitionSide;
 };
 
+export type SmartMatteSourceBinding = {
+	matteAssetId: string;
+	url: string;
+	file: File;
+	type: "image" | "video";
+};
+
+export type ResolvedSmartMatteFrame = {
+	source: CanvasImageSource;
+	width: number;
+	height: number;
+	frameKey?: string;
+};
+
 export interface ResolvedVisualSourceNodeState extends ResolvedVisualNodeState {
 	source: CanvasImageSource;
 	sourceWidth: number;
@@ -101,6 +122,8 @@ export interface ResolvedVisualSourceNodeState extends ResolvedVisualNodeState {
 	 * Same key + same source object → GPU copy is current, skip re-upload.
 	 */
 	sourceFrameKey?: string;
+	/** Baked matte frame at clip-local time; set when smart matte is compositor-ready. */
+	smartMatteFrame?: ResolvedSmartMatteFrame | null;
 	/** Set while the playhead is inside this clip's cut-transition window. */
 	cutTransition?: CutTransitionComposite;
 }

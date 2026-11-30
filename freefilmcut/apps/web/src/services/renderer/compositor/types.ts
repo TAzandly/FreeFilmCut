@@ -37,6 +37,9 @@ export type FrameItemDescriptor =
 			 * folds into `opacity` × mask alpha correctly.
 			 */
 			chromaKey?: ChromaKeySettings | null;
+			/** Texture id for baked smart-matte coverage (see `uSmartMatteMap`). */
+			smartMatteTextureId?: string;
+			smartMatte?: import("@/smart-matte/settings").SmartMatteSettings | null;
 			/**
 			 * Full color grade (non-identity only). Applied in the layer shader
 			 * after chroma, before blend — one blit with the rest of the layer.
