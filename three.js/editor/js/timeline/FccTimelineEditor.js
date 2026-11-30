@@ -1349,6 +1349,14 @@ function FccTimelineEditor( editor ) {
 	document.addEventListener( 'mousedown', ( e ) => {
 
 		if ( ctxMenuEl && ! ctxMenuEl.contains( e.target ) ) closeContextMenu();
+		// Click outside the timeline panel (and not on its context menu): drop clip selection so
+		// Delete/Backspace/Ctrl+C go back to the scene instead of the stale clip.
+		if ( selectedClipId && ! root.contains( e.target ) && ! ( ctxMenuEl && ctxMenuEl.contains( e.target ) ) ) {
+
+			selectedClipId = null;
+			applyClipSelectionStyles();
+
+		}
 
 	}, true );
 	window.addEventListener( 'blur', closeContextMenu );
