@@ -17,6 +17,10 @@ NLE walkthrough (timeline / preview / packs):
 
 https://youtu.be/QRCSDf3mw9k
 
+### 100+ sticker library
+
+![100+ stickers](docs/media/stickers-100plus.gif)
+
 ---
 
 ## What’s inside

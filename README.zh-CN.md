@@ -17,6 +17,10 @@
 
 https://youtu.be/QRCSDf3mw9k
 
+### 100+贴纸库
+
+![100+贴纸库](docs/media/stickers-100plus.gif)
+
 ---
 
 ## 仓库内容
