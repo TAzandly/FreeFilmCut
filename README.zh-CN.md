@@ -9,13 +9,11 @@
 
 ---
 
-## 演示视频
+## 演示
 
 剪辑端演示（时间线 / 预览 / 资源包）：
 
-[![FreeFilmCut 剪辑端 Demo](https://img.youtube.com/vi/QRCSDf3mw9k/hqdefault.jpg)](https://youtu.be/QRCSDf3mw9k)
-
-https://youtu.be/QRCSDf3mw9k
+![FreeFilmCut 剪辑端 Demo](docs/media/nle-demo.gif)
 
 ### 100+贴纸库
 

@@ -9,13 +9,11 @@ Also ships a Three.js **asset editor** to build `.vfxpack` effects for the NLE.
 
 ---
 
-## Demo video
+## Demo
 
 NLE walkthrough (timeline / preview / packs):
 
-[![FreeFilmCut NLE Demo](https://img.youtube.com/vi/QRCSDf3mw9k/hqdefault.jpg)](https://youtu.be/QRCSDf3mw9k)
-
-https://youtu.be/QRCSDf3mw9k
+![FreeFilmCut NLE Demo](docs/media/nle-demo.gif)
 
 ### 100+ sticker library
 
