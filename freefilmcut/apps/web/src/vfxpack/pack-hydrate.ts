@@ -86,17 +86,24 @@ function findRegistryPack(packId: string): LoadedVfxPack | undefined {
 
 function evictIfNeeded() {
 	while (lruOrder.length > PACK_HYDRATE_LRU_LIMIT) {
-		const victim = lruOrder.find((id) => {
-			if (pinnedIds.has(id)) return false;
-			// Transitions are rare and expensive to rebuild (timeline + 3D).
-			// Long resource lists hydrate many stickers/effects; keep cut packs warm.
-			const entry = usePackCatalogStore.getState().getEntry(id);
-			const type =
-				normalizeVfxPackType(entry?.type) ||
-				normalizeVfxPackType(findRegistryPack(id)?.type);
-			if (type === "transition") return false;
-			return true;
-		});
+			const victim = lruOrder.find((id) => {
+				if (pinnedIds.has(id)) return false;
+				// Transitions / text-templates are rare and expensive to rebuild
+				// (timeline + 3D / Troika + textures). Long sticker lists hydrate
+				// many packs; keep cut + text effect packs warm.
+				const entry = usePackCatalogStore.getState().getEntry(id);
+				const type =
+					normalizeVfxPackType(entry?.type) ||
+					normalizeVfxPackType(findRegistryPack(id)?.type);
+				if (
+					type === "transition" ||
+					type === "text-template" ||
+					type === "art-text"
+				) {
+					return false;
+				}
+				return true;
+			});
 		if (!victim) break;
 		const vi = lruOrder.indexOf(victim);
 		if (vi >= 0) lruOrder.splice(vi, 1);

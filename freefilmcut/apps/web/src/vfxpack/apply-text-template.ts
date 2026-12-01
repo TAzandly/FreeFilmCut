@@ -123,7 +123,12 @@ function remapFontPath(pack: LoadedVfxPack, font: string | undefined | null): st
 	return f;
 }
 
-function remapDeepTexturePaths(pack: LoadedVfxPack, value: unknown): unknown {
+/**
+ * Keep pack-relative textures/media/sequences paths persistable.
+ * Baking blob: URLs here broke F5 (ephemeral blobs die; art-text packs already
+ * keep textures/… and resolve via objectUrls after hydrate).
+ */
+function remapDeepTexturePaths(_pack: LoadedVfxPack, value: unknown): unknown {
 	if (value == null) return value;
 	if (typeof value === "string") {
 		if (
@@ -132,18 +137,17 @@ function remapDeepTexturePaths(pack: LoadedVfxPack, value: unknown): unknown {
 			value.startsWith("media/") ||
 			value.startsWith("sequences/")
 		) {
-			const url = packUrl(pack, value);
-			return url || value;
+			return value.replace(/^pack\//, "");
 		}
 		return value;
 	}
 	if (Array.isArray(value)) {
-		return value.map((v) => remapDeepTexturePaths(pack, v));
+		return value.map((v) => remapDeepTexturePaths(_pack, v));
 	}
 	if (typeof value === "object") {
 		const out: Record<string, unknown> = {};
 		for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-			out[k] = remapDeepTexturePaths(pack, v);
+			out[k] = remapDeepTexturePaths(_pack, v);
 		}
 		return out;
 	}
@@ -757,6 +761,49 @@ export function ensureEmbeddedTextAnimFromTemplatePack(
 			null,
 	});
 	return registered?.textAnims ?? null;
+}
+
+/**
+ * After F5, clip may still hold stale blob objectUrls on mediaPlayers / stickers.
+ * Re-apply pack-sourced flower / stickers / media onto timeline flower props while
+ * keeping the user's authored text content / transform.
+ */
+export function refreshTimelineFlowerPropsFromTemplatePack({
+	props,
+	pack,
+}: {
+	props: {
+		content: string;
+		flowerStyle: unknown | null;
+		flowerBaseFontSize: number | null;
+		flowerDesignCanvasHeight?: number | null;
+		flowerTemplateId?: string | null;
+		textStickers?: Array<Record<string, unknown>> | null;
+		textTemplateMediaPlayers?: Array<Record<string, unknown>> | null;
+		textFxStack?: Record<string, unknown> | null;
+		textTemplatePackId?: string | null;
+		[key: string]: unknown;
+	};
+	pack: LoadedVfxPack;
+}): typeof props {
+	if (normalizeVfxPackType(pack.type) !== "text-template") return props;
+	const applied = buildTextTemplateApply(pack);
+	return {
+		...props,
+		// Keep clip content — only refresh pack-derived visual assets.
+		flowerStyle: applied.flowerStyle ?? props.flowerStyle,
+		flowerBaseFontSize:
+			applied.flowerBaseFontSize ?? props.flowerBaseFontSize,
+		textStickers: applied.textStickers ?? props.textStickers,
+		textTemplateMediaPlayers:
+			applied.textTemplateMediaPlayers ?? props.textTemplateMediaPlayers,
+		textFxStack:
+			(applied.textFxStack as Record<string, unknown> | null) ??
+			props.textFxStack,
+		textTemplatePackId:
+			applied.textTemplatePackId || props.textTemplatePackId || pack.id,
+		flowerTemplateId: props.flowerTemplateId || pack.id,
+	};
 }
 
 /**

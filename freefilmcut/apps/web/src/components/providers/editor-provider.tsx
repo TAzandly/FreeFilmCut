@@ -156,8 +156,8 @@ function EditorRuntimeBindings() {
 	}, []);
 
 	// After F5: registry is empty. Once catalog rows exist, hydrate transition
-	// packs still referenced by the restored project so preview is not stuck
-	// on the texTo stand-in while paused.
+	// + text-template packs still referenced by the restored project so preview
+	// is not stuck on texTo stand-ins / plain text without flower textures.
 	useEffect(() => {
 		let cancelled = false;
 		const warm = () => {

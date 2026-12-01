@@ -936,14 +936,25 @@ function applyStickerAtlasRangeUV( mesh, charIndex, material, sticker ) {
 
 }
 
+function stickerWaitsForLiveRt( sticker ) {
+
+	if ( ! sticker ) return false;
+	if ( isStickerRtPath( sticker.texturePath ) ) return true;
+	return !!( sticker.rtTargetUuid && String( sticker.rtTargetUuid ).length );
+
+}
+
 function makeStickerMesh( sticker, layerIndex, gi ) {
 
 	const geo = new THREE.PlaneGeometry( 1, 1 );
+	// rt: stickers start invisible — white×#ff66aa reads as an orange plate until
+	// bindLiveMediaToStickers attaches the live GIF/video RT (common after F5).
+	const waitsRt = stickerWaitsForLiveRt( sticker );
 	const mat = new THREE.MeshBasicMaterial( {
 		map: sticker.texturePath ? loadStickerTexture( sticker.texturePath ) : whiteTexture(),
-		color: new THREE.Color( sticker.color || '#ff66aa' ),
+		color: new THREE.Color( waitsRt ? '#ffffff' : ( sticker.color || '#ff66aa' ) ),
 		transparent: true,
-		opacity: sticker.opacity,
+		opacity: waitsRt ? 0 : sticker.opacity,
 		depthTest: false,
 		depthWrite: false,
 		toneMapped: false,
@@ -959,6 +970,8 @@ function makeStickerMesh( sticker, layerIndex, gi ) {
 	mesh.userData.__fccTextSticker = true;
 	mesh.userData.__fccStickerGi = ( typeof pieceGi === 'number' ) ? pieceGi : - 1;
 	mesh.userData.__fccStickerId = sticker.id;
+	mesh.userData.__fccStickerWaitRt = waitsRt;
+	if ( waitsRt ) mesh.visible = false;
 	return mesh;
 
 }
@@ -1026,7 +1039,8 @@ function bindStickerMeshAppearance( mesh, s, mats, ui ) {
 		// fcc-tl-flower-56: rt: paths are live RenderTextures filled by
 		// bindLiveMediaToStickers. loadStickerTexture('rt:…') returns white —
 		// do NOT clobber an already-bound RT/canvas every frame (opaque white).
-		if ( isStickerRtPath( s.texturePath ) ) {
+		const waitsRt = stickerWaitsForLiveRt( s );
+		if ( isStickerRtPath( s.texturePath ) || waitsRt ) {
 			const cur = mat.map;
 			const liveRt = !!( cur && cur.userData && cur.userData.fccRenderTextureUuid );
 			const liveCanvas = !!( cur && cur.image && cur.image.tagName === 'CANVAS' );
@@ -1035,6 +1049,11 @@ function bindStickerMeshAppearance( mesh, s, mats, ui ) {
 					mat.map = whiteTexture();
 					mat.needsUpdate = true;
 				}
+				// Keep hidden / opacity 0 until bind attaches the RT (avoids orange plate).
+				mat.opacity = 0;
+				if ( mat.color ) mat.color.set( '#ffffff' );
+				mesh.visible = false;
+				mesh.userData.__fccStickerWaitRt = true;
 			}
 			delete mesh.userData.__fccStickerAtlasMapId;
 		} else {
@@ -1046,9 +1065,11 @@ function bindStickerMeshAppearance( mesh, s, mats, ui ) {
 				delete mesh.userData.__fccStickerAtlasRange;
 				delete mesh.userData.__fccStickerAtlasMapId;
 			}
+			mat.opacity = s.opacity;
+			if ( mat.color ) mat.color.set( s.color || '#ff66aa' );
+			mesh.visible = s.enabled !== false;
+			mesh.userData.__fccStickerWaitRt = false;
 		}
-		mat.opacity = s.opacity;
-		if ( mat.color ) mat.color.set( s.color || '#ff66aa' );
 		mat.side = THREE.DoubleSide;
 		enforceStickerMaterialContract( mat );
 

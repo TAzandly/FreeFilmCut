@@ -44,7 +44,7 @@ import type { MediaAsset } from "@/media/types";
 import type { ProcessedMediaAsset } from "@/media/processing";
 import { roundFrameTime, type MediaTime } from "@/wasm";
 import { parseVfxPackIdFromEffectType } from "@/vfxpack/effect-id";
-import { getPackRegistrySnapshot, lookupPack } from "@/vfxpack/pack-registry";
+import { lookupPack } from "@/vfxpack/pack-registry";
 import { ensureHydratedPack } from "@/vfxpack/pack-hydrate";
 import { usePackCatalogStore } from "@/vfxpack/catalog-store";
 import { normalizeVfxPackType } from "@/vfxpack/pack-placement";
@@ -511,6 +511,22 @@ export class DragDropController {
 			textTemplatePackId?: string | null;
 		};
 	}): void {
+		const tplPackId =
+			typeof dragData.textTemplatePackId === "string" &&
+			dragData.textTemplatePackId
+				? dragData.textTemplatePackId
+				: null;
+		// Catalog-only lazy hydrate: never apply from a sync miss (same bug as
+		// effects before insertEffectAfterHydrate). Await then insert.
+		if (tplPackId) {
+			void this.insertTextTemplateAfterHydrate({
+				target,
+				dragData,
+				tplPackId,
+			});
+			return;
+		}
+
 		let params = {
 			...DEFAULTS.text.element.params,
 			content:
@@ -525,55 +541,17 @@ export class DragDropController {
 		let flowerDesignCanvasHeight: number | null | undefined = undefined;
 		let flowerTemplateId: string | null | undefined = undefined;
 		let textTemplatePackId: string | null | undefined = undefined;
-		let textStickers: Array<Record<string, unknown>> | null | undefined =
-			undefined;
 		let textTemplateMediaPlayers:
 			| Array<Record<string, unknown>>
 			| null
 			| undefined = undefined;
-		let textFxStack:
-			| Record<string, unknown>
-			| null
-			| undefined = undefined;
-		let textAnims:
-			| import("@/timeline").TextElement["textAnims"]
-			| null
-			| undefined = undefined;
-
-		const tplPackId =
-			typeof dragData.textTemplatePackId === "string" &&
-			dragData.textTemplatePackId
-				? dragData.textTemplatePackId
-				: null;
-		if (tplPackId) {
-			// Kick hydrate; drop continues with sync hit when already warm.
-			void ensureHydratedPack(tplPackId);
-			const pack = lookupPack(tplPackId);
-			if (pack && normalizeVfxPackType(pack.type) === "text-template") {
-				const applied = buildTextTemplateApply(pack);
-				params = {
-					...params,
-					content: applied.content,
-					...applied.paramsPatch,
-				};
-				flowerStyle = applied.flowerStyle;
-				flowerBaseFontSize = applied.flowerBaseFontSize;
-				flowerDesignCanvasHeight = null;
-				flowerTemplateId = pack.id;
-				textTemplatePackId = applied.textTemplatePackId;
-				textStickers = applied.textStickers;
-				textTemplateMediaPlayers = applied.textTemplateMediaPlayers;
-				textFxStack = applied.textFxStack;
-				textAnims = applied.textAnims;
-			}
-		}
 
 		const presetId =
 			typeof (dragData as { flowerPresetId?: string | null }).flowerPresetId ===
 			"string"
 				? (dragData as { flowerPresetId: string }).flowerPresetId
 				: null;
-		if (!tplPackId && presetId) {
+		if (presetId) {
 			// New Effects clip from drag: fixed default text/size; never pack UIText.
 			params = {
 				...params,
@@ -589,7 +567,7 @@ export class DragDropController {
 			textTemplateMediaPlayers = patch.textTemplateMediaPlayers ?? null;
 			// Prefer art-text pack id for GIF/RT bytes in registry.
 			textTemplatePackId = patch.textTemplatePackId ?? null;
-		} else if (!tplPackId) {
+		} else {
 			const fillColor =
 				typeof params.color === "string" && params.color
 					? params.color
@@ -616,15 +594,55 @@ export class DragDropController {
 				flowerDesignCanvasHeight,
 				flowerTemplateId,
 				textTemplatePackId,
-				textStickers,
 				textTemplateMediaPlayers,
-				textFxStack,
-				textAnims,
 			},
 			startTime: target.xPosition,
 		});
 
 		this.insertAtTarget({ element, target, trackType: "text" });
+	}
+
+	private async insertTextTemplateAfterHydrate({
+		target,
+		dragData,
+		tplPackId,
+	}: {
+		target: DropTarget;
+		dragData: Extract<TimelineDragData, { type: "text" }> & {
+			content?: string;
+			textTemplatePackId?: string | null;
+		};
+		tplPackId: string;
+	}): Promise<void> {
+		const pack = await ensureHydratedPack(tplPackId);
+		if (!pack || normalizeVfxPackType(pack.type) !== "text-template") return;
+
+		const applied = buildTextTemplateApply(pack);
+		const params = {
+			...DEFAULTS.text.element.params,
+			fontFamily: getPreferredTextFontFamily(),
+			...applied.paramsPatch,
+			content: applied.content,
+		};
+		const element = buildTextElement({
+			raw: {
+				...DEFAULTS.text.element,
+				name: dragData.name || pack.displayName || DEFAULTS.text.element.name,
+				params,
+				flowerStyle: applied.flowerStyle,
+				flowerBaseFontSize: applied.flowerBaseFontSize,
+				flowerDesignCanvasHeight: null,
+				flowerTemplateId: pack.id,
+				textTemplatePackId: applied.textTemplatePackId,
+				textStickers: applied.textStickers,
+				textTemplateMediaPlayers: applied.textTemplateMediaPlayers,
+				textFxStack: applied.textFxStack,
+				...(applied.textAnims ? { textAnims: applied.textAnims } : {}),
+			},
+			startTime: target.xPosition,
+		});
+		this.insertAtTarget({ element, target, trackType: "text" });
+		bumpFlowerTextFrameEpoch();
 	}
 
 	private executeStickerDrop({

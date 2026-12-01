@@ -689,10 +689,19 @@ export function bindLiveMediaToStickers({
 			: mesh.material
 				? [mesh.material]
 				: [];
+		const authoredOpacity = Number(
+			(ud.__fccStickerData as { opacity?: number }).opacity,
+		);
+		const wantOpacity =
+			Number.isFinite(authoredOpacity) && authoredOpacity >= 0
+				? authoredOpacity
+				: 1;
 		for (const mat of mats) {
 			if (!mat) continue;
 			const anyMat = mat as THREE.MeshBasicMaterial & {
 				map?: THREE.Texture | null;
+				opacity?: number;
+				color?: THREE.Color;
 				uniforms?: Record<string, { value: unknown }>;
 			};
 			// fcc-tl-flower-56: sprite stickers get white placeholder from
@@ -705,6 +714,13 @@ export function bindLiveMediaToStickers({
 			}
 			if (!anyMat.transparent) {
 				anyMat.transparent = true;
+				touched = true;
+			}
+			if (
+				typeof anyMat.opacity === "number" &&
+				anyMat.opacity !== wantOpacity
+			) {
+				anyMat.opacity = wantOpacity;
 				touched = true;
 			}
 			const uni = anyMat.uniforms;
@@ -720,6 +736,11 @@ export function bindLiveMediaToStickers({
 			}
 			if (touched) anyMat.needsUpdate = true;
 			// fccRtSlots for shader materials: rebindPackRenderTextures in drive.
+		}
+		// Reveal rt: stickers that stayed hidden while waiting for a live RT.
+		if (mesh.userData.__fccStickerWaitRt || mesh.visible === false) {
+			mesh.visible = true;
+			mesh.userData.__fccStickerWaitRt = false;
 		}
 
 	});

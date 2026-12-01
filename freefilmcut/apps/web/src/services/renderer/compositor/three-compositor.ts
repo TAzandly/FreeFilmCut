@@ -123,7 +123,10 @@ import {
 	samplePackPostProcess,
 } from "@/vfxpack/textanim/apply-pack";
 import { samplePackAnimPostProcess } from "@/vfxpack/text-template-textanim";
-import { ensureEmbeddedTextAnimFromTemplatePack } from "@/vfxpack/apply-text-template";
+import {
+	ensureEmbeddedTextAnimFromTemplatePack,
+	refreshTimelineFlowerPropsFromTemplatePack,
+} from "@/vfxpack/apply-text-template";
 import {
 	resolveStickerPackRenderSize,
 	scaleStickerPlacementToBuffer,
@@ -919,6 +922,18 @@ class ThreeCompositor {
 			// "flowerText" covers all timeline TextNode (plain + flower) via Text→RT→blit.
 			if (item.type === "flowerText") {
 				this.lastFrameFlowerTextIds.add(item.elementId);
+				const tplId =
+					item.props.textTemplatePackId || item.props.flowerTemplateId || null;
+				if (typeof tplId === "string" && tplId) framePackIds.add(tplId);
+				const textAnims = item.textAnims;
+				if (textAnims) {
+					for (const slot of [textAnims.in, textAnims.out, textAnims.loop]) {
+						const pid = slot?.packId;
+						if (typeof pid === "string" && pid && !pid.endsWith("::embedded-textanim")) {
+							framePackIds.add(pid);
+						}
+					}
+				}
 				const textT0 = perfMarks ? performance.now() : 0;
 				const drew = await this.renderOneFlowerText({
 					item,
@@ -3213,10 +3228,48 @@ class ThreeCompositor {
 				existing.built.root.traverse((o) => {
 					if ((o.userData as { __fccMediaCache?: unknown }).__fccMediaCache) hasCache = true;
 				});
-				if (hasCache) return Promise.resolve();
-				// fall through to rebuild
+				if (!hasCache) {
+					// fall through to rebuild
+				} else {
+					return Promise.resolve();
+				}
 			} else {
-				return Promise.resolve();
+				// Same race as transitions: first build ran before text-template
+				// hydrate; hash matches so we would keep a plain Troika scene.
+				const srcId =
+					props.textTemplatePackId || props.flowerTemplateId || null;
+				if (srcId) {
+					const source = lookupPack(srcId);
+					if (!source) {
+						void ensureHydratedPack(srcId);
+						return Promise.resolve();
+					}
+					let missingSourceAssets = false;
+					for (const k of source.objectUrls.keys()) {
+						if (
+							!existing.pack.objectUrls.has(k) &&
+							!existing.pack.files.has(k)
+						) {
+							missingSourceAssets = true;
+							break;
+						}
+					}
+					if (!missingSourceAssets) {
+						for (const k of source.files.keys()) {
+							if (
+								!existing.pack.files.has(k) &&
+								!existing.pack.objectUrls.has(k)
+							) {
+								missingSourceAssets = true;
+								break;
+							}
+						}
+					}
+					if (!missingSourceAssets) return Promise.resolve();
+					// fall through to rebuild with hydrated source bytes
+				} else {
+					return Promise.resolve();
+				}
 			}
 		}
 
@@ -3231,16 +3284,20 @@ class ThreeCompositor {
 		}
 
 		const packId = TIMELINE_FLOWER_TEXT_PACK_PREFIX + elementId;
-		const pack = buildSyntheticFlowerTextPack({ packId, props });
 
 		const promise = (async () => {
 			try {
-				// Merge art-text flower pack bytes so flowerStyle textures/… resolve.
+				// F5: hydrate template pack first, then refresh stickers/media from the
+				// pack (persisted blob objectUrls die across refresh). Build synthetic
+				// scene only after that so Troika/stickers see live assets.
+				let liveProps = props;
 				const srcId =
 					props.textTemplatePackId || props.flowerTemplateId || null;
+				let sourcePack: import("@/vfxpack").LoadedVfxPack | null = null;
 				if (srcId) {
-					let sourcePack =
+					sourcePack =
 						lookupPack(srcId) ||
+						(await ensureHydratedPack(srcId)) ||
 						null;
 					if (!sourcePack && !isFlowerPackCatalogLoaded()) {
 						try {
@@ -3248,17 +3305,29 @@ class ThreeCompositor {
 						} catch {
 							/* ignore */
 						}
-						sourcePack =
-							lookupPack(srcId) ||
-							null;
+						sourcePack = lookupPack(srcId) || null;
 					}
-					if (sourcePack) {
-						for (const [k, v] of sourcePack.files) {
-							if (!pack.files.has(k)) pack.files.set(k, v);
-						}
-						for (const [k, v] of sourcePack.objectUrls) {
-							if (!pack.objectUrls.has(k)) pack.objectUrls.set(k, v);
-						}
+					if (
+						sourcePack &&
+						normalizeVfxPackType(sourcePack.type) === "text-template"
+					) {
+						liveProps = refreshTimelineFlowerPropsFromTemplatePack({
+							props,
+							pack: sourcePack,
+						}) as TimelineFlowerTextProps;
+					}
+				}
+
+				const pack = buildSyntheticFlowerTextPack({
+					packId,
+					props: liveProps,
+				});
+				if (sourcePack) {
+					for (const [k, v] of sourcePack.files) {
+						if (!pack.files.has(k)) pack.files.set(k, v);
+					}
+					for (const [k, v] of sourcePack.objectUrls) {
+						if (!pack.objectUrls.has(k)) pack.objectUrls.set(k, v);
 					}
 				}
 				const built = await buildPackScene({
@@ -3289,13 +3358,17 @@ class ThreeCompositor {
 				let disposeTplProps: (() => void) | undefined;
 				await this.syncTroikaTextsInRoot(built.root);
 				// Text-template gif/seq/video → RT (bytes from source pack in registry).
-				const tplPackId = props.textTemplatePackId;
-				const mediaPlayers = props.textTemplateMediaPlayers;
-				let sourcePack =
+				const tplPackId = liveProps.textTemplatePackId;
+				const mediaPlayers = liveProps.textTemplateMediaPlayers;
+				if (
+					!sourcePack &&
 					tplPackId
-						? lookupPack(tplPackId) ||
-							null
-						: null;
+				) {
+					sourcePack =
+						lookupPack(tplPackId) ||
+						(await ensureHydratedPack(tplPackId)) ||
+						null;
+				}
 				// Flower Effects art-text packs register during catalog load; await if raced.
 				if (
 					!sourcePack &&
@@ -3332,33 +3405,54 @@ class ThreeCompositor {
 					!!sourcePack &&
 					!!sourcePack.scene &&
 					(sceneHasTextTemplatePropMeshes(sourcePack) ||
-						!!(props.textStickers && props.textStickers.length));
-				if (needTplPropsGraft && sourcePack) {
-					try {
-						const grafted = await graftTextTemplateSceneProps({
-							targetRoot: built.root,
-							sourcePack,
-						});
-						tplMaterialsByUuid = grafted.materialsByUuid;
-						tplPropCamera = grafted.camera;
-						hasTplProps = grafted.hasProps;
-						disposeTplProps = grafted.dispose;
-						rebindPackRenderTextures(built.root);
-					} catch (err) {
-						console.warn("[FreeFilmCut] text-template scene props graft failed", err);
+						!!(liveProps.textStickers && liveProps.textStickers.length));
+					if (needTplPropsGraft && sourcePack) {
+						try {
+							const grafted = await graftTextTemplateSceneProps({
+								targetRoot: built.root,
+								sourcePack,
+							});
+							tplMaterialsByUuid = grafted.materialsByUuid;
+							tplPropCamera = grafted.camera;
+							hasTplProps = grafted.hasProps;
+							disposeTplProps = grafted.dispose;
+							rebindPackRenderTextures(built.root);
+						} catch (err) {
+							console.warn("[FreeFilmCut] text-template scene props graft failed", err);
+						}
 					}
-				}
-				this.flowerTextScenes.set(elementId, {
-					built,
-					hash: contentHash,
-					pack,
-					tplMaterialsByUuid,
-					tplPropCamera,
-					hasTplProps,
-					disposeTplProps,
-				});
-				// Preview skips same-frame redraws; wake it now that Troika scene exists.
-				bumpFlowerTextFrameEpoch();
+					// Prime stickers + first media blit before the scene is cache-hit.
+					// Otherwise first paint shows authored sticker color (#ff66aa) × white
+					// map as an orange plate until playhead leaves/re-enters (rebuild).
+					if (
+						this.renderer &&
+						((liveProps.textStickers && liveProps.textStickers.length) ||
+							(mediaPlayers && mediaPlayers.length))
+					) {
+						const matsMap = materialsMapFromUuidMap(tplMaterialsByUuid);
+						applyTextStickersInScene(built.root, matsMap);
+						if (mediaPlayers && mediaPlayers.length) {
+							driveTextTemplateMedia({
+								renderer: this.renderer,
+								root: built.root,
+								mediaTimeSec: 0,
+								playing: false,
+								clipKey: elementId,
+							});
+							bindLiveMediaToStickers({ root: built.root });
+						}
+					}
+					this.flowerTextScenes.set(elementId, {
+						built,
+						hash: contentHash,
+						pack,
+						tplMaterialsByUuid,
+						tplPropCamera,
+						hasTplProps,
+						disposeTplProps,
+					});
+					// Preview skips same-frame redraws; wake it now that Troika scene exists.
+					bumpFlowerTextFrameEpoch();
 			} catch (err) {
 				console.error("[FreeFilmCut] flower text scene build failed", err);
 			} finally {
@@ -3404,7 +3498,9 @@ class ThreeCompositor {
 			}
 		}
 
-		this.ensureFlowerTextBuilt({
+		// Await so F5 hydrate + template media/sticker prepare finish before draw
+		// (fire-and-forget left paused preview on plain text until a later wake).
+		await this.ensureFlowerTextBuilt({
 			elementId: item.elementId,
 			contentHash: item.contentHash,
 			props: item.props,
@@ -3674,11 +3770,13 @@ class ThreeCompositor {
 			}
 		}
 
-		// MediaFramePlayers → RT first so sticker shader map / fccRtSlots see a live frame.
-		// Then stickers sample park-aware glyph AABB (fcc-tl-flower-21 / fcc-ui-198).
+		// Stickers first so layoutMediaVisPlanes can see __fccTextSticker ownership
+		// (drops full-text orange GIF quads). Then media blit → bind live RT maps.
+		const matsMap = materialsMapFromUuidMap(entry.tplMaterialsByUuid);
+		applyTextStickersInScene(built.root, matsMap);
 		if (props.textTemplateMediaPlayers?.length) {
 			// Export: await HTMLVideo seeked before blit (gif/seq already sync).
-			// Preview: keep fire-and-forget drive; seeked bumps frame epoch for RAF.
+			// Preview: keep sync drive; seeked bumps frame epoch for RAF.
 			if (this.flowerTextFullRes) {
 				await driveTextTemplateMediaForExport({
 					renderer,
@@ -3699,13 +3797,8 @@ class ThreeCompositor {
 					clipKey: item.elementId,
 				});
 			}
-		}
-		const matsMap = materialsMapFromUuidMap(entry.tplMaterialsByUuid);
-		applyTextStickersInScene(built.root, matsMap);
-		if (props.textTemplateMediaPlayers?.length) {
 			// fcc-tl-flower-56: MUST run every frame. applyTextStickers resets rt:
 			// sprite maps to whiteTexture(); this restores live GIF/video RTs.
-			// Gating on didBlit (flower-55) left white opaque stickers.
 			bindLiveMediaToStickers({ root: built.root });
 		}
 
