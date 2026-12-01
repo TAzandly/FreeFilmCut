@@ -1,14 +1,15 @@
 import type { ParamValue, ParamValues } from "@/params";
 
 export type SmartMatteStatus = "idle" | "running" | "ready" | "error";
-export type SmartMatteOutlineStyle = "solid" | "dashed";
+/** Soft = fwidth edge tint; Hard = dilate fill; Dashed = SDF ring × contour arc-length. */
+export type SmartMatteOutlineStyle = "soft" | "hard" | "dashed";
 
 export type SmartMatteOutlineSettings = {
 	enabled: boolean;
 	style: SmartMatteOutlineStyle;
 	color: string; // #RRGGBB
 	size: number; // 0..100
-	opacity: number; // 0..100 solid only
+	opacity: number; // 0..100 soft/hard only
 	distance: number; // 0..100 dashed only
 };
 
@@ -18,6 +19,11 @@ export type SmartMatteSettings = {
 	status: SmartMatteStatus;
 	progress: number;
 	error: string | null;
+	/**
+	 * Source-media seconds corresponding to matte video t=0.
+	 * Set at bake time from the clip's `trimStart` (trim-window bake).
+	 */
+	matteOriginSec: number;
 	outline: SmartMatteOutlineSettings;
 };
 
@@ -32,6 +38,7 @@ export const SMART_MATTE_PARAM_KEYS = [
 	"smartMatte.status",
 	"smartMatte.progress",
 	"smartMatte.error",
+	"smartMatte.matteOriginSec",
 	"smartMatte.outline.enabled",
 	"smartMatte.outline.style",
 	"smartMatte.outline.color",
@@ -61,10 +68,15 @@ export function readSmartMatteFromParams({
 		: "idle";
 	const styleRaw = readString({
 		value: params["smartMatte.outline.style"],
-		fallback: "solid",
+		fallback: "soft",
 	});
 	const style: SmartMatteOutlineStyle =
-		styleRaw === "dashed" ? "dashed" : "solid";
+		styleRaw === "dashed"
+			? "dashed"
+			: styleRaw === "hard"
+				? "hard"
+				: // Legacy "solid" was the soft fwidth path.
+					"soft";
 	return {
 		enabled: readBoolean({
 			value: params["smartMatte.enabled"],
@@ -81,6 +93,13 @@ export function readSmartMatteFromParams({
 			}),
 		}),
 		error: readNullableString({ value: params["smartMatte.error"] }),
+		matteOriginSec: Math.max(
+			0,
+			readNumber({
+				value: params["smartMatte.matteOriginSec"],
+				fallback: 0,
+			}),
+		),
 		outline: {
 			enabled: readBoolean({
 				value: params["smartMatte.outline.enabled"],

@@ -35,7 +35,7 @@ import { GraphicTab } from "@/graphics/components/graphic-tab";
 import { OcShapesIcon } from "@/components/icons";
 import { parseVfxPackIdFromEffectType } from "@/vfxpack/effect-id";
 import { normalizeVfxPackType } from "@/vfxpack/pack-placement";
-import { getPackRegistrySnapshot } from "@/vfxpack/pack-registry";
+import { getPackRegistrySnapshot, lookupPack } from "@/vfxpack/pack-registry";
 import { StickerPropertiesView } from "./sticker-properties-view";
 import { TextPropertiesView } from "./text-properties-view";
 import { MediaPropertiesView } from "./media-properties-view";
@@ -439,7 +439,7 @@ function getEffectConfig({
 function isStickerPackEffect({ element }: { element: EffectElement }): boolean {
 	const packId = parseVfxPackIdFromEffectType({ effectType: element.effectType });
 	if (!packId) return false;
-	const pack = getPackRegistrySnapshot().packs.find((entry) => entry.id === packId);
+	const pack = lookupPack(packId);
 	return pack != null && normalizeVfxPackType(pack.type) === "sticker";
 }
 

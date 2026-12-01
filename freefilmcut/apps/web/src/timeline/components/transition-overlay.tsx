@@ -27,7 +27,7 @@ import {
 	ZERO_MEDIA_TIME,
 	type MediaTime,
 } from "@/wasm";
-import { getPackRegistrySnapshot } from "@/vfxpack/pack-registry";
+import { getPackRegistrySnapshot, lookupPack } from "@/vfxpack/pack-registry";
 import { normalizeVfxPackType } from "@/vfxpack/pack-placement";
 import { TIMELINE_LAYERS } from "./layers";
 import { getTrackHeight } from "./track-layout";
@@ -162,9 +162,7 @@ function TransitionOverlay({
 	const width = timelineTimeToPixels({ time: duration, zoomLevel });
 	const trackHeight = getTrackHeight({ type: "video" });
 	const handleWidthPx = Math.min(8, Math.max(4, width / 4));
-	const pack = getPackRegistrySnapshot().packs.find(
-		(entry) => entry.id === edge.packId,
-	);
+	const pack = lookupPack(edge.packId,);
 	const transitionColor = pack
 		? VFX_PACK_TIMELINE_COLOR[normalizeVfxPackType(pack.type)]
 		: VFX_PACK_TIMELINE_COLOR.transition;

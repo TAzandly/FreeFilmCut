@@ -18,11 +18,12 @@ import { useKeyframedParamProperty } from "@/components/editor/panels/properties
 import { KeyframeToggle } from "@/components/editor/panels/properties/components/keyframe-toggle";
 import { useElementPreview } from "@/timeline/hooks/use-element-preview";
 import { useEditor } from "@/editor/use-editor";
-import { usePackRegistry } from "@/vfxpack/pack-registry";
+import { usePackCatalogStore } from "@/vfxpack/catalog-store";
+import type { PackCatalogEntry } from "@/vfxpack/catalog-types";
 import { normalizeVfxPackType } from "@/vfxpack/pack-placement";
-import { packLibraryThumb } from "@/vfxpack/preview-assets";
+import { ensureHydratedPack } from "@/vfxpack/pack-hydrate";
 import { VfxPackImportButton } from "@/vfxpack/components/vfxpack-import-button";
-import type { LoadedVfxPack } from "@/vfxpack/types";
+import { LazyCatalogThumb } from "@/components/editor/panels/assets/virtual-resource-grid";
 import { addMediaTime, mediaTimeFromSeconds, mediaTimeToSeconds } from "@/wasm";
 import { cn } from "@/utils/ui";
 import { resolveAnimationPathValueAtTime, upsertPathKeyframe } from "@/animation";
@@ -416,8 +417,8 @@ function StickerAxisField({
 	);
 }
 
-function packMotionDuration(pack: LoadedVfxPack | undefined): number {
-	const duration = pack?.manifest.motion?.duration ?? pack?.manifest.duration;
+function packMotionDuration(pack: PackCatalogEntry | undefined): number {
+	const duration = pack?.durationSec;
 	return typeof duration === "number" && duration > 0 ? duration : 0;
 }
 
@@ -429,13 +430,13 @@ function StickerAnimationPage({
 	trackId: string;
 }) {
 	const editor = useEditor();
-	const packs = usePackRegistry((state) => state.packs);
+	const packs = usePackCatalogStore((state) => state.entries);
 	const [phase, setPhase] = useState<"in" | "out" | "loop">("in");
 	const previewTimer = useRef<number | null>(null);
 	const selectedId = element.stickerAnims?.[phase]?.packId ?? null;
 	const visible = packs.filter((pack) => {
 		if (normalizeVfxPackType(pack.type) !== "sticker-anim") return false;
-		const packPhase = pack.manifest.phase;
+		const packPhase = pack.phase;
 		const resolved =
 			packPhase === "in" || packPhase === "out" || packPhase === "loop"
 				? packPhase
@@ -453,6 +454,7 @@ function StickerAnimationPage({
 		packMotionDuration(packs.find((pack) => pack.id === packId));
 
 	const assign = (packId: string | null) => {
+		if (packId) void ensureHydratedPack(packId);
 		const current = element.stickerAnims ?? {};
 		editor.timeline.updateElements({
 			updates: [
@@ -544,7 +546,7 @@ function StickerAnimationPage({
 								active={pack.id === selectedId}
 								onClick={() => assign(pack.id)}
 							>
-								<StickerAnimThumb pack={pack} />
+								<LazyCatalogThumb entry={pack} className="object-contain" />
 							</StickerAnimChoice>
 						))}
 					</div>
@@ -597,42 +599,6 @@ function NoneMark() {
 				<path d="M7.5 16.5 L16.5 7.5" />
 			</svg>
 		</div>
-	);
-}
-
-function StickerAnimThumb({ pack }: { pack: LoadedVfxPack }) {
-	const { poster, hover } = packLibraryThumb({ pack });
-	const imgRef = useRef<HTMLImageElement>(null);
-	const [hovering, setHovering] = useState(false);
-	const [playId, setPlayId] = useState(0);
-	useEffect(() => {
-		const img = imgRef.current;
-		if (!img) return;
-		if (hovering && hover) {
-			img.src = "";
-			img.src = hover;
-			return;
-		}
-		if (poster) img.src = poster;
-	}, [hovering, hover, poster, playId]);
-	if (!poster) {
-		return <div className="bg-muted size-full" />;
-	}
-	return (
-		// eslint-disable-next-line @next/next/no-img-element
-		<img
-			ref={imgRef}
-			src={poster}
-			alt=""
-			className="size-full object-contain"
-			draggable={false}
-			onMouseEnter={() => {
-				if (!hover) return;
-				setPlayId((value) => value + 1);
-				setHovering(true);
-			}}
-			onMouseLeave={() => setHovering(false)}
-		/>
 	);
 }
 

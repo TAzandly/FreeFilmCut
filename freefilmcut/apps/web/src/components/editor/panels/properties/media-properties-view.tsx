@@ -66,13 +66,17 @@ import {
 	type BackgroundFillStyleEntry,
 } from "@/background/fill-styles";
 import { useEditor } from "@/editor/use-editor";
-import { usePackRegistry } from "@/vfxpack/pack-registry";
+import { usePackCatalogStore } from "@/vfxpack/catalog-store";
+import type { PackCatalogEntry } from "@/vfxpack/catalog-types";
 import { normalizeVfxPackType } from "@/vfxpack/pack-placement";
-import { packLibraryThumb } from "@/vfxpack/preview-assets";
+import { ensureHydratedPack } from "@/vfxpack/pack-hydrate";
+import { usePackRegistry } from "@/vfxpack/pack-registry";
 import { VfxPackImportButton } from "@/vfxpack/components/vfxpack-import-button";
-import type { LoadedVfxPack } from "@/vfxpack/types";
+import { LazyCatalogThumb } from "@/components/editor/panels/assets/virtual-resource-grid";
+import { resolveVfxPackDurationSeconds } from "@/vfxpack/duration";
 import {
 	mediaAnimPackNativeDuration,
+	mediaAnimSpans,
 	type MediaAnimPhase,
 } from "@/vfxpack/media-anim";
 import {
@@ -81,6 +85,7 @@ import {
 	mediaTimeToSeconds,
 } from "@/wasm";
 import { NumberField } from "@/components/ui/number-field";
+import type { LoadedVfxPack } from "@/vfxpack/types";
 
 type MediaHost = ImageElement | VideoElement;
 
@@ -687,6 +692,31 @@ function asMediaAnimPhase(value: string): MediaAnimPhase {
 	return "in";
 }
 
+/** Catalog timeline length first; fall back to hydrated pack (manifest/timelines). */
+function mediaAnimNativeDurationOf({
+	packId,
+	entries,
+	hydrated,
+}: {
+	packId: string | null | undefined;
+	entries: PackCatalogEntry[];
+	hydrated?: LoadedVfxPack | null;
+}): number {
+	if (!packId) return 1;
+	const fromHydrated = resolveVfxPackDurationSeconds({
+		manifest: hydrated?.manifest,
+	});
+	if (fromHydrated != null) return fromHydrated;
+	const entry = entries.find((pack) => pack.id === packId);
+	if (typeof entry?.durationSec === "number" && entry.durationSec > 0) {
+		return entry.durationSec;
+	}
+	const registryPack =
+		hydrated ??
+		usePackRegistry.getState().packs.find((p) => p.id === packId);
+	return mediaAnimPackNativeDuration({ pack: registryPack });
+}
+
 function MediaAnimationPage({
 	element,
 	trackId,
@@ -695,7 +725,7 @@ function MediaAnimationPage({
 	trackId: string;
 }) {
 	const editor = useEditor();
-	const packs = usePackRegistry((state) => state.packs);
+	const packs = usePackCatalogStore((state) => state.entries);
 	const [phase, setPhase] = useState<MediaAnimPhase>("in");
 	const [query, setQuery] = useState("");
 	const [searchOpen, setSearchOpen] = useState(false);
@@ -705,16 +735,14 @@ function MediaAnimationPage({
 	const selectedDuration = assignment[phase]?.durationSec;
 	const durationSec =
 		selectedDuration ??
-		mediaAnimPackNativeDuration({
-			pack: packs.find((p) => p.id === selectedId),
-		});
+		mediaAnimNativeDurationOf({ packId: selectedId, entries: packs });
 	const [durationDraft, setDurationDraft] = useState(String(durationSec));
 
 	const visible = useMemo(() => {
 		const q = query.trim().toLowerCase();
 		return packs.filter((pack) => {
 			if (normalizeVfxPackType(pack.type) !== "clip-anim") return false;
-			const packPhase = pack.manifest.phase;
+			const packPhase = pack.phase;
 			const resolved: MediaAnimPhase =
 				packPhase === "out" || packPhase === "combo" ? packPhase : "in";
 			if (resolved !== phase) return false;
@@ -746,8 +774,7 @@ function MediaAnimationPage({
 		if (!packId) {
 			next = { ...current, [phase]: null };
 		} else {
-			const pack = packs.find((entry) => entry.id === packId);
-			const native = mediaAnimPackNativeDuration({ pack });
+			const native = mediaAnimNativeDurationOf({ packId, entries: packs });
 			const slot = {
 				packId,
 				durationSec:
@@ -773,6 +800,63 @@ function MediaAnimationPage({
 		return next;
 	};
 
+	const clearPreviewTimer = () => {
+		if (previewTimer.current != null) {
+			window.clearTimeout(previewTimer.current);
+			previewTimer.current = null;
+		}
+	};
+
+	/** Live element — props can be stale after moves / async hydrate. */
+	const liveMediaHost = (): MediaHost => {
+		const fresh = editor.timeline.getElementsWithTracks({
+			elements: [{ trackId, elementId: element.id }],
+		})[0]?.element;
+		return (fresh as MediaHost | undefined) ?? element;
+	};
+
+	/**
+	 * Seek to the phase window start on this clip (In/Combo → clip start;
+	 * Out → clip end minus duration). Always pause first so a running playhead
+	 * cannot keep advancing past the target.
+	 */
+	const seekAssignmentPreview = ({
+		packId,
+		durationSec: nextDuration,
+	}: {
+		packId: string;
+		durationSec?: number;
+	}): { playSec: number } => {
+		const live = liveMediaHost();
+		const clipDuration = mediaTimeToSeconds({ time: live.duration });
+		const slotDur = Math.min(
+			typeof nextDuration === "number" && nextDuration > 0
+				? nextDuration
+				: mediaAnimNativeDurationOf({ packId, entries: packs }),
+			Math.max(0, clipDuration),
+		);
+		const spans = mediaAnimSpans({
+			clipDurationSec: clipDuration,
+			assignment: {
+				[phase]: { packId, durationSec: slotDur },
+			},
+		});
+		const span = spans[phase];
+		const startSec = span?.[0] ?? 0;
+		const playSec = span
+			? Math.max(0, span[1] - span[0])
+			: slotDur;
+
+		editor.playback.pause();
+		editor.playback.seek({
+			time: addMediaTime({
+				a: live.startTime,
+				b: mediaTimeFromSeconds({ seconds: startSec }),
+			}),
+		});
+		return { playSec };
+	};
+
 	const playAssignmentPreview = ({
 		packId,
 		durationSec: nextDuration,
@@ -780,31 +864,8 @@ function MediaAnimationPage({
 		packId: string;
 		durationSec?: number;
 	}) => {
-		if (previewTimer.current != null) {
-			window.clearTimeout(previewTimer.current);
-			previewTimer.current = null;
-		}
-		const clipDuration = mediaTimeToSeconds({ time: element.duration });
-		const playSec = Math.min(
-			typeof nextDuration === "number" && nextDuration > 0
-				? nextDuration
-				: mediaAnimPackNativeDuration({
-						pack: packs.find((entry) => entry.id === packId),
-					}),
-			clipDuration,
-		);
-		let startSec = 0;
-		if (phase === "out") {
-			startSec = Math.max(0, clipDuration - playSec);
-		} else if (phase === "combo") {
-			startSec = 0;
-		}
-		editor.playback.seek({
-			time: addMediaTime({
-				a: element.startTime,
-				b: mediaTimeFromSeconds({ seconds: startSec }),
-			}),
-		});
+		clearPreviewTimer();
+		const { playSec } = seekAssignmentPreview({ packId, durationSec: nextDuration });
 		if (playSec < 0.05) return;
 		editor.playback.play();
 		previewTimer.current = window.setTimeout(() => {
@@ -820,16 +881,34 @@ function MediaAnimationPage({
 		packId: string | null;
 		durationSec?: number;
 	}) => {
-		writeAssignment({ packId, durationSec: nextDuration });
 		if (!packId) {
-			if (previewTimer.current != null) {
-				window.clearTimeout(previewTimer.current);
-				previewTimer.current = null;
-			}
+			writeAssignment({ packId: null });
+			clearPreviewTimer();
 			editor.playback.pause();
 			return;
 		}
-		playAssignmentPreview({ packId, durationSec: nextDuration });
+
+		// Jump playhead to the clip phase window immediately (don't wait on hydrate).
+		const tentativeDur =
+			typeof nextDuration === "number" && nextDuration > 0
+				? nextDuration
+				: mediaAnimNativeDurationOf({ packId, entries: packs });
+		clearPreviewTimer();
+		seekAssignmentPreview({ packId, durationSec: tentativeDur });
+
+		void (async () => {
+			const hydrated = await ensureHydratedPack(packId);
+			const resolvedNative =
+				typeof nextDuration === "number" && nextDuration > 0
+					? nextDuration
+					: mediaAnimNativeDurationOf({
+							packId,
+							entries: packs,
+							hydrated,
+						});
+			writeAssignment({ packId, durationSec: resolvedNative });
+			playAssignmentPreview({ packId, durationSec: resolvedNative });
+		})();
 	};
 
 	const commitDuration = ({
@@ -938,7 +1017,7 @@ function MediaAnimationPage({
 									active={pack.id === selectedId}
 									onClick={() => assign({ packId: pack.id })}
 								>
-									<ClipAnimThumb pack={pack} />
+									<LazyCatalogThumb entry={pack} className="object-contain" />
 								</AnimChoice>
 							))}
 						</div>
@@ -954,40 +1033,6 @@ function MediaAnimationPage({
 				</TabsContent>
 			</Tabs>
 		</div>
-	);
-}
-
-function ClipAnimThumb({ pack }: { pack: LoadedVfxPack }) {
-	const { poster, hover } = packLibraryThumb({ pack });
-	const imgRef = useRef<HTMLImageElement>(null);
-	const [hovering, setHovering] = useState(false);
-	useEffect(() => {
-		const img = imgRef.current;
-		if (!img) return;
-		if (hovering && hover) {
-			img.src = "";
-			img.src = hover;
-			return;
-		}
-		if (poster) img.src = poster;
-	}, [hovering, hover, poster]);
-	if (!poster) {
-		return (
-			<div className="text-muted-foreground flex size-full items-center justify-center px-1 text-center text-[9px] leading-tight">
-				{(pack.displayName || pack.id).slice(0, 8)}
-			</div>
-		);
-	}
-	return (
-		// eslint-disable-next-line @next/next/no-img-element
-		<img
-			ref={imgRef}
-			src={poster}
-			alt=""
-			className="size-full object-cover"
-			onMouseEnter={() => setHovering(true)}
-			onMouseLeave={() => setHovering(false)}
-		/>
 	);
 }
 

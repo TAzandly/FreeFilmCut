@@ -8,7 +8,7 @@
  * must match stickerPackSourceSize used by element-bounds — never the canvas.
  */
 
-import { getPackRegistrySnapshot } from "@/vfxpack/pack-registry";
+import { getPackRegistrySnapshot, lookupPack } from "@/vfxpack/pack-registry";
 import { stickerPackSourceSize } from "@/vfxpack/sticker-canvas";
 
 export type StickerBlitPlacement = {
@@ -49,7 +49,7 @@ export function resolveStickerPackRenderSize({
 	packId: string;
 	builtResolution?: { width?: number; height?: number } | null;
 }): { width: number; height: number } {
-	const pack = getPackRegistrySnapshot().packs.find((entry) => entry.id === packId);
+	const pack = lookupPack(packId);
 	if (pack) {
 		const fromPack = stickerPackSourceSize({ pack });
 		return {

@@ -17,6 +17,8 @@ export interface TextDragData extends BaseDragData {
 	content: string;
 	/** Builtin flower template id (e.g. 剪映样例 pack id); null/omit = plain default. */
 	flowerPresetId?: string | null;
+	/** VfxPack text-template id; hydrate on drop. */
+	textTemplatePackId?: string | null;
 }
 
 export interface StickerDragData extends BaseDragData {

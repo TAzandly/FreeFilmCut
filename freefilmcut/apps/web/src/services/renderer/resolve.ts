@@ -33,6 +33,7 @@ import {
 	isSmartMatteCompositorReady,
 	type SmartMatteSettings,
 } from "@/smart-matte/settings";
+import { resolveSmartMatteVideoFrame } from "@/smart-matte/video-frame";
 import { resolveColorCorrectionAtTime } from "@/color-correction";
 import {
 	isColorGradeIdentity,
@@ -225,30 +226,43 @@ async function resolveSmartMatteFrame({
 	sourceTimeTicks: number;
 	streamKey: string | undefined;
 }): Promise<ResolvedSmartMatteFrame | null> {
-	if (binding.type === "video") {
-		const frame = await videoCache.getFrameAt({
-			mediaId: binding.matteAssetId,
-			file: binding.file,
-			time: mediaTimeToSeconds({
+	try {
+		if (binding.type === "video") {
+			const sourceSec = mediaTimeToSeconds({
 				time: roundMediaTime({ time: sourceTimeTicks }),
-			}),
-			streamKey: streamKey ? `${streamKey}:smart-matte` : undefined,
-		});
-		if (!frame) return null;
-		return {
-			source: frame.canvas,
-			width: frame.canvas.width,
-			height: frame.canvas.height,
-			frameKey: `${binding.matteAssetId}@${frame.timestamp}`,
-		};
-	}
+			});
+			const originSec =
+				typeof binding.matteOriginSec === "number" &&
+				Number.isFinite(binding.matteOriginSec)
+					? binding.matteOriginSec
+					: 0;
+			const frame = await resolveSmartMatteVideoFrame({
+				matteAssetId: binding.matteAssetId,
+				file: binding.file,
+				url: binding.url,
+				timeSec: Math.max(0, sourceSec - originSec),
+				streamKey,
+			});
+			if (!frame) return null;
+			return {
+				source: frame.source,
+				width: frame.width,
+				height: frame.height,
+				frameKey: frame.frameKey,
+			};
+		}
 
-	const matte = await loadImageSource({ url: binding.url });
-	return {
-		source: matte.source,
-		width: matte.width,
-		height: matte.height,
-	};
+		const matte = await loadImageSource({ url: binding.url });
+		return {
+			source: matte.source,
+			width: matte.width,
+			height: matte.height,
+		};
+	} catch (error) {
+		// Never abort the host clip resolve — that freezes the last unmatted frame.
+		console.warn("[smart-matte] failed to resolve matte frame", error);
+		return null;
+	}
 }
 
 function resolveVisualState({

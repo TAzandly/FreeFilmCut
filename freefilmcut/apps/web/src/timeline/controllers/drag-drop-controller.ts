@@ -44,10 +44,13 @@ import type { MediaAsset } from "@/media/types";
 import type { ProcessedMediaAsset } from "@/media/processing";
 import { roundFrameTime, type MediaTime } from "@/wasm";
 import { parseVfxPackIdFromEffectType } from "@/vfxpack/effect-id";
-import { getPackRegistrySnapshot } from "@/vfxpack/pack-registry";
+import { getPackRegistrySnapshot, lookupPack } from "@/vfxpack/pack-registry";
+import { ensureHydratedPack } from "@/vfxpack/pack-hydrate";
+import { usePackCatalogStore } from "@/vfxpack/catalog-store";
 import { normalizeVfxPackType } from "@/vfxpack/pack-placement";
 import { getVfxPackElementDuration } from "@/vfxpack/duration";
 import { resolveTransitionCutDrop } from "@/timeline/controllers/transition-cut-drop";
+import { bumpFlowerTextFrameEpoch } from "@/vfxpack/flower-text-epoch";
 
 // --- Config ---
 
@@ -150,7 +153,7 @@ function getDurationForDrag({
 			effectType: dragData.effectType,
 		});
 		if (packId) {
-			const pack = getPackRegistrySnapshot().packs.find((p) => p.id === packId);
+			const pack = lookupPack(packId);
 			if (pack) return getVfxPackElementDuration({ pack });
 		}
 	}
@@ -175,9 +178,22 @@ function transitionPackIdFromDrag({
 		effectType: dragData.effectType,
 	});
 	if (!packId) return null;
-	const pack = getPackRegistrySnapshot().packs.find((item) => item.id === packId);
-	if (!pack || normalizeVfxPackType(pack.type) !== "transition") return null;
-	return packId;
+	const pack = lookupPack(packId);
+	if (pack) {
+		return normalizeVfxPackType(pack.type) === "transition" ? packId : null;
+	}
+	/**
+	 * Builtins/user packs sit in the catalog before hydrate. `lookupPack` only
+	 * returns LoadedVfxPack (and kicks async hydrate). Without a catalog
+	 * fallback, Transitions → cut drop never arms until something else hydrated
+	 * the pack — so 3D Cube Trans looked like a plain effect drag.
+	 */
+	const entry = usePackCatalogStore.getState().getEntry(packId);
+	if (entry && normalizeVfxPackType(entry.type) === "transition") {
+		void ensureHydratedPack(packId);
+		return packId;
+	}
+	return null;
 }
 
 // --- Controller ---
@@ -414,6 +430,12 @@ export class DragDropController {
 			toElementId: cut.toElementId,
 			packId,
 		});
+		// Catalog-only packs need hydrate + scene build before the cube draws;
+		// wake preview when ready so a paused playhead does not stay black.
+		// ensureHydratedPack sticky-pins for the load; compositor pins for build.
+		void ensureHydratedPack(packId).then((pack) => {
+			if (pack) bumpFlowerTextFrameEpoch();
+		});
 	}
 
 	// Shared insertion logic — new track vs existing track.
@@ -524,7 +546,9 @@ export class DragDropController {
 				? dragData.textTemplatePackId
 				: null;
 		if (tplPackId) {
-			const pack = getPackRegistrySnapshot().packs.find((x) => x.id === tplPackId);
+			// Kick hydrate; drop continues with sync hit when already warm.
+			void ensureHydratedPack(tplPackId);
+			const pack = lookupPack(tplPackId);
 			if (pack && normalizeVfxPackType(pack.type) === "text-template") {
 				const applied = buildTextTemplateApply(pack);
 				params = {
@@ -682,9 +706,19 @@ export class DragDropController {
 		const packId = parseVfxPackIdFromEffectType({
 			effectType: dragData.effectType,
 		});
-		const pack = packId
-			? getPackRegistrySnapshot().packs.find((p) => p.id === packId)
-			: undefined;
+		void this.insertEffectAfterHydrate({ target, dragData, packId });
+	}
+
+	private async insertEffectAfterHydrate({
+		target,
+		dragData,
+		packId,
+	}: {
+		target: DropTarget;
+		dragData: Extract<TimelineDragData, { type: "effect" }>;
+		packId: string | null;
+	}): Promise<void> {
+		const pack = packId ? await ensureHydratedPack(packId) : null;
 		const element = buildEffectElement({
 			effectType: dragData.effectType,
 			startTime: target.xPosition,

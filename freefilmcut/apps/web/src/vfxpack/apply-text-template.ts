@@ -20,7 +20,7 @@ import {
 	embeddedTextAnimPackId,
 	type TextAnimAssignment,
 } from "@/vfxpack/text-template-textanim";
-import { getPackRegistrySnapshot, usePackRegistry } from "@/vfxpack/pack-registry";
+import { getPackRegistrySnapshot, usePackRegistry, lookupPack } from "@/vfxpack/pack-registry";
 import { onPackRegistered } from "@/vfxpack/pack-registry-hooks";
 import { normalizeVfxPackType } from "@/vfxpack/pack-placement";
 
@@ -34,7 +34,7 @@ export function isTextTemplateClip(element: {
 }): boolean {
 	const id = element.textTemplatePackId;
 	if (!id || typeof id !== "string") return false;
-	const pack = getPackRegistrySnapshot().packs.find((e) => e.id === id);
+	const pack = lookupPack(id);
 	if (pack) {
 		return normalizeVfxPackType(pack.type) === "text-template";
 	}

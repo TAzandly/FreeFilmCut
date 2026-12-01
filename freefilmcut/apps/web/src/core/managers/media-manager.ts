@@ -24,6 +24,8 @@ export class MediaManager {
 		const newAsset: MediaAsset = {
 			...asset,
 			id: generateUUID(),
+			// Scene/compositor paths (incl. smart-matte) expect a blob URL.
+			url: asset.url ?? URL.createObjectURL(asset.file),
 		};
 
 		this.assets = [...this.assets, newAsset];

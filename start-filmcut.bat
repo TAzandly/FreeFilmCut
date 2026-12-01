@@ -102,6 +102,16 @@ if not exist "node_modules" (
   )
 )
 
+REM Auto-start local smart-matte GPU server (127.0.0.1:39201) if needed.
+REM Do NOT wait: first-run model download (~94MB) must not block NLE boot.
+if exist "%ROOT%\tools\smart-matte-server\ensure-server.mjs" (
+  echo [INFO] Ensuring smart-matte-server on 127.0.0.1:39201 ^(background^) ...
+  echo        If the ONNX model is missing it downloads in the background;
+  echo        Smart Matte panel also shows download progress when you enable it.
+  start "FreeFilmCut-smart-matte-ensure" /b bun "%ROOT%\tools\smart-matte-server\ensure-server.mjs"
+  echo.
+)
+
 REM If port 3000 already listening, just open the browser.
 netstat -ano | findstr /R /C:":3000 .*LISTENING" >nul 2>&1
 if not errorlevel 1 (

@@ -53,6 +53,18 @@ def test_single_flight_gpu_lock():
     assert store.try_acquire_gpu(b) is True
 
 
+def test_gpu_lock_reclaims_finished_holder():
+    store = JobStore()
+    a = store.create(total=1)
+    b = store.create(total=1)
+    assert store.try_acquire_gpu(a) is True
+    store.set_status(a, JobStatus.completed)
+    # Lease still points at `a`, but completed jobs must not block the next bake.
+    assert store.try_acquire_gpu(b) is True
+    assert store.active_gpu_job() is not None
+    assert store.active_gpu_job().id == b
+
+
 def test_eta_ms_when_running():
     store = JobStore()
     job_id = store.create(total=100)
@@ -70,7 +82,9 @@ def test_get_missing_returns_none():
 
 
 def test_encode_gray_mp4_smoke():
+    import json
     import shutil
+    import subprocess
     import tempfile
     from pathlib import Path
 
@@ -79,9 +93,10 @@ def test_encode_gray_mp4_smoke():
     if not shutil.which("ffmpeg"):
         pytest.skip("ffmpeg not on PATH")
 
-    from smart_matte_server.encode import encode_gray_mp4
+    from smart_matte_server.encode import encode_gray_mp4, even_dim
 
-    w, h, n = 64, 48, 5
+    # Odd source dims must still encode (pad to even for yuv420p).
+    w, h, n = 63, 47, 5
     with tempfile.TemporaryDirectory() as td:
         out = Path(td) / "out.mp4"
 
@@ -92,3 +107,29 @@ def test_encode_gray_mp4_smoke():
         encode_gray_mp4(frames(), w, h, 24.0, out)
         assert out.is_file()
         assert out.stat().st_size > 0
+
+        data = out.read_bytes()
+        assert data.find(b"moov") < data.find(b"mdat"), "faststart: moov before mdat"
+
+        probe = json.loads(
+            subprocess.check_output(
+                [
+                    "ffprobe",
+                    "-v",
+                    "error",
+                    "-select_streams",
+                    "v:0",
+                    "-show_entries",
+                    "stream=width,height,profile,has_b_frames",
+                    "-of",
+                    "json",
+                    str(out),
+                ],
+                text=True,
+            )
+        )
+        st = probe["streams"][0]
+        assert int(st["width"]) == even_dim(w)
+        assert int(st["height"]) == even_dim(h)
+        assert "Baseline" in st.get("profile", "")
+        assert int(st.get("has_b_frames", 1)) == 0

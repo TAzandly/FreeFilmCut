@@ -6,7 +6,7 @@
 import type { LoadedVfxPack, VfxSceneFile, VfxSceneNode } from "@/vfxpack/types";
 import type { FlowerStyle } from "@/vfxpack/flower-style";
 import { getFlowerPackPreset } from "@/vfxpack/flower-pack-catalog";
-import { getPackRegistrySnapshot } from "@/vfxpack/pack-registry";
+import { getPackRegistrySnapshot, lookupPack } from "@/vfxpack/pack-registry";
 import { setTextStickerPackLookup } from "@/vfxpack/text-stickers.js";
 import {
 	FLOWER_PRESETS,
@@ -112,7 +112,7 @@ export function resolveTroikaFontUrl(
 		const id = packId ? String(packId) : "";
 		if (id) {
 			const pack =
-				getPackRegistrySnapshot().packs.find((e) => e.id === id) || null;
+				lookupPack(id) || null;
 			if (pack) {
 				const url = packFontObjectUrl(pack, f);
 				if (url) return url;
@@ -303,7 +303,7 @@ function findPackSceneSticker(
 ): Record<string, unknown> | null {
 	if (!packId || !stickerId) return null;
 	const pack =
-		getPackRegistrySnapshot().packs.find((e) => e.id === packId) || null;
+		lookupPack(packId) || null;
 	if (!pack?.scene || !Array.isArray((pack.scene as { nodes?: unknown[] }).nodes)) {
 		return null;
 	}
@@ -333,7 +333,7 @@ function loadAllPackSceneStickers(
 ): Array<Record<string, unknown>> | null {
 	if (!packId) return null;
 	const pack =
-		getPackRegistrySnapshot().packs.find((e) => e.id === packId) || null;
+		lookupPack(packId) || null;
 	if (!pack?.scene || !Array.isArray((pack.scene as { nodes?: unknown[] }).nodes)) {
 		return null;
 	}
@@ -366,7 +366,7 @@ function rtUuidFromPackMaterial(
 ): string | null {
 	if (!packId || !materialUuid) return null;
 	const pack =
-		getPackRegistrySnapshot().packs.find((e) => e.id === packId) || null;
+		lookupPack(packId) || null;
 	if (!pack?.scene || !Array.isArray((pack.scene as { nodes?: unknown[] }).nodes)) {
 		return null;
 	}

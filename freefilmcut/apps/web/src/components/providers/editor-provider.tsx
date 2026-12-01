@@ -16,8 +16,11 @@ import {
 	initializeGpuRenderer,
 	isGpuAvailable,
 } from "@/services/renderer/gpu-renderer";
+import { beginCatalogBootstrap } from "@/vfxpack/catalog-bootstrap";
+import { usePackCatalogStore } from "@/vfxpack/catalog-store";
 import { loadBuiltinVfxPacks } from "@/vfxpack/load-builtin-packs";
 import { loadPersistedUserVfxPacks } from "@/vfxpack/persisted-user-packs";
+import { warmTimelineTransitionPacks } from "@/vfxpack/warm-timeline-packs";
 
 interface EditorProviderProps {
 	projectId: string;
@@ -143,12 +146,38 @@ function EditorRuntimeBindings() {
 		editor.command.isRippleEnabled = rippleEditingEnabled;
 	}, [editor, rippleEditingEnabled]);
 
-		useEffect(() => {
-			void initDefaultTroikaFont();
-			void tryInitLocalFonts();
-			loadBuiltinVfxPacks();
-			loadPersistedUserVfxPacks();
-		}, []);
+	useEffect(() => {
+		void initDefaultTroikaFont();
+		void tryInitLocalFonts();
+		// Both loaders must finish before catalog.ready (F5 race with timeline).
+		beginCatalogBootstrap(2);
+		loadBuiltinVfxPacks();
+		loadPersistedUserVfxPacks();
+	}, []);
+
+	// After F5: registry is empty. Once catalog rows exist, hydrate transition
+	// packs still referenced by the restored project so preview is not stuck
+	// on the texTo stand-in while paused.
+	useEffect(() => {
+		let cancelled = false;
+		const warm = () => {
+			if (cancelled) return;
+			if (!usePackCatalogStore.getState().ready) return;
+			void warmTimelineTransitionPacks({
+				scenes: editor.scenes.getScenes(),
+			});
+		};
+		warm();
+		const unsubCatalog = usePackCatalogStore.subscribe((state, prev) => {
+			if (state.ready && !prev?.ready) warm();
+		});
+		const unsubScenes = editor.scenes.subscribe(() => warm());
+		return () => {
+			cancelled = true;
+			unsubCatalog();
+			unsubScenes();
+		};
+	}, [editor]);
 
 	useEffect(() => {
 		const handleBeforeUnload = (event: BeforeUnloadEvent) => {

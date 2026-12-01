@@ -9,10 +9,15 @@ import {
  * Baked smart matte as a dedicated `uSmartMatteMap` sampler — never reuses the
  * geometric mask's `alphaMap`, so feathered masks and matte alpha multiply
  * independently.
+ *
+ * Outline styles:
+ * - Soft: screen-space fwidth edge tint (does not expand coverage)
+ * - Hard: stroke = dilatedMatte − matte (dilate run offscreen); expands alpha
+ * - Dashed: offscreen JFA SDF ring × contour arc-length dash (`uSmartMatteStrokeMap`)
  */
 
 export const SMART_MATTE_OUTLINE_RANGES = {
-	/** Stroke width in screen pixels from author size slider. */
+	/** Stroke width in screen / matte texels from author size slider. */
 	widthPx: { min: 0, max: 12 },
 	/** Dash repeat period in pixels from author distance slider (dashed only). */
 	dashPeriodPx: { min: 4, max: 48 },
@@ -23,17 +28,21 @@ export type SmartMatteOutlineUniformValues = {
 	dashPeriodPx: number;
 	opacity: number;
 	dashed: number;
+	hard: number;
 	color: THREE.Vector3;
 };
 
 export type SmartMatteUniforms = {
 	uSmartMatteEnabled: { value: number };
 	uSmartMatteMap: { value: THREE.Texture };
+	uSmartMatteDilatedMap: { value: THREE.Texture };
+	uSmartMatteStrokeMap: { value: THREE.Texture };
 	uOutlineEnabled: { value: number };
 	uOutlineWidth: { value: number };
 	uDashPeriod: { value: number };
 	uOutlineOpacity: { value: number };
 	uOutlineDashed: { value: number };
+	uOutlineHard: { value: number };
 	uOutlineColor: { value: THREE.Vector3 };
 };
 
@@ -87,6 +96,7 @@ export function resolveSmartMatteOutlineUniforms({
 		range: SMART_MATTE_OUTLINE_RANGES.dashPeriodPx,
 	});
 	const dashed = outline.style === "dashed" ? 1 : 0;
+	const hard = outline.style === "hard" ? 1 : 0;
 	const opacity =
 		outline.style === "dashed"
 			? 1
@@ -96,6 +106,7 @@ export function resolveSmartMatteOutlineUniforms({
 		dashPeriodPx,
 		opacity,
 		dashed,
+		hard,
 		color: parseHexColorToVec3(outline.color),
 	};
 }
@@ -103,34 +114,48 @@ export function resolveSmartMatteOutlineUniforms({
 const UNIFORM_DECLARATIONS = /* glsl */ `
 uniform float uSmartMatteEnabled;
 uniform sampler2D uSmartMatteMap;
+uniform sampler2D uSmartMatteDilatedMap;
+uniform sampler2D uSmartMatteStrokeMap;
 uniform float uOutlineEnabled;
 uniform float uOutlineWidth;
 uniform float uDashPeriod;
 uniform float uOutlineOpacity;
 uniform float uOutlineDashed;
+uniform float uOutlineHard;
 uniform vec3 uOutlineColor;
 `;
 
 const MATTING_BODY = /* glsl */ `
 	if (uSmartMatteEnabled > 0.5) {
 		float smartMatteA = texture2D(uSmartMatteMap, vMapUv).r;
-		diffuseColor.a *= smartMatteA;
-		if (uOutlineEnabled > 0.5) {
+		float baseA = diffuseColor.a;
+		if (uOutlineEnabled > 0.5 && uOutlineDashed > 0.5) {
 			float m = smartMatteA;
-			float edge = smoothstep(0.0, 1.0, fwidth(m) * 8.0);
-			float stroke = edge * (1.0 - m);
-			stroke = smoothstep(0.0, 1.0, stroke * uOutlineWidth);
-			if (uOutlineDashed > 0.5) {
-				float dash = step(0.5, fract((gl_FragCoord.x + gl_FragCoord.y) / uDashPeriod));
-				stroke *= dash;
+			float stroke = texture2D(uSmartMatteStrokeMap, vMapUv).r;
+			diffuseColor.rgb = mix(uOutlineColor, diffuseColor.rgb, m);
+			diffuseColor.a = baseA * max(m, stroke);
+		} else if (uOutlineEnabled > 0.5 && uOutlineHard > 0.5) {
+			float m = smartMatteA;
+			float dilated = texture2D(uSmartMatteDilatedMap, vMapUv).r;
+			float stroke = max(dilated - m, 0.0);
+			float strokeA = stroke * uOutlineOpacity;
+			diffuseColor.rgb = mix(uOutlineColor, diffuseColor.rgb, m);
+			diffuseColor.a = baseA * max(m, strokeA);
+		} else {
+			diffuseColor.a *= smartMatteA;
+			if (uOutlineEnabled > 0.5) {
+				float m = smartMatteA;
+				float edge = smoothstep(0.0, 1.0, fwidth(m) * 8.0);
+				float stroke = edge * (1.0 - m);
+				stroke = smoothstep(0.0, 1.0, stroke * uOutlineWidth);
+				diffuseColor.rgb = mix(diffuseColor.rgb, uOutlineColor, stroke * uOutlineOpacity);
 			}
-			diffuseColor.rgb = mix(diffuseColor.rgb, uOutlineColor, stroke * uOutlineOpacity);
 		}
 	}
 	/* fcc-smart-matte-end */
 `;
 
-const PROGRAM_CACHE_KEY = "fcc-layer-smart-matte-v2";
+const PROGRAM_CACHE_KEY = "fcc-layer-smart-matte-v4";
 
 const uniformsByMaterial = new WeakMap<THREE.Material, SmartMatteUniforms>();
 
@@ -138,11 +163,14 @@ export function createSmartMatteUniforms(): SmartMatteUniforms {
 	return {
 		uSmartMatteEnabled: { value: 0 },
 		uSmartMatteMap: { value: FALLBACK_MATTE_TEXTURE },
+		uSmartMatteDilatedMap: { value: FALLBACK_MATTE_TEXTURE },
+		uSmartMatteStrokeMap: { value: FALLBACK_MATTE_TEXTURE },
 		uOutlineEnabled: { value: 0 },
 		uOutlineWidth: { value: 0 },
 		uDashPeriod: { value: SMART_MATTE_OUTLINE_RANGES.dashPeriodPx.min },
 		uOutlineOpacity: { value: 1 },
 		uOutlineDashed: { value: 0 },
+		uOutlineHard: { value: 0 },
 		uOutlineColor: { value: new THREE.Vector3(1, 1, 1) },
 	};
 }
@@ -198,11 +226,14 @@ export function installSmartMattePatch({
 
 		shader.uniforms["uSmartMatteEnabled"] = uniforms.uSmartMatteEnabled;
 		shader.uniforms["uSmartMatteMap"] = uniforms.uSmartMatteMap;
+		shader.uniforms["uSmartMatteDilatedMap"] = uniforms.uSmartMatteDilatedMap;
+		shader.uniforms["uSmartMatteStrokeMap"] = uniforms.uSmartMatteStrokeMap;
 		shader.uniforms["uOutlineEnabled"] = uniforms.uOutlineEnabled;
 		shader.uniforms["uOutlineWidth"] = uniforms.uOutlineWidth;
 		shader.uniforms["uDashPeriod"] = uniforms.uDashPeriod;
 		shader.uniforms["uOutlineOpacity"] = uniforms.uOutlineOpacity;
 		shader.uniforms["uOutlineDashed"] = uniforms.uOutlineDashed;
+		shader.uniforms["uOutlineHard"] = uniforms.uOutlineHard;
 		shader.uniforms["uOutlineColor"] = uniforms.uOutlineColor;
 
 		shader.fragmentShader = injectSmartMatteShader({
@@ -226,10 +257,16 @@ export function applySmartMatteToMaterial({
 	material,
 	smartMatte,
 	matteMap,
+	dilatedMatteMap,
+	strokeMatteMap,
 }: {
 	material: THREE.Material;
 	smartMatte: SmartMatteSettings | null | undefined;
 	matteMap?: THREE.Texture | null;
+	/** Pre-dilated matte for Hard outline. */
+	dilatedMatteMap?: THREE.Texture | null;
+	/** Precomputed dashed path stroke coverage. */
+	strokeMatteMap?: THREE.Texture | null;
 }): void {
 	const uniforms = readSmartMatteUniforms({ material });
 	if (!uniforms) return;
@@ -244,7 +281,7 @@ export function applySmartMatteToMaterial({
 	const outlineValues = resolveSmartMatteOutlineUniforms({
 		outline: outline ?? {
 			enabled: false,
-			style: "solid",
+			style: "soft",
 			color: "#FFFFFF",
 			size: 0,
 			opacity: 100,
@@ -253,10 +290,26 @@ export function applySmartMatteToMaterial({
 	});
 	const outlineActive =
 		active && Boolean(outline?.enabled) && outlineValues.widthPx > 0;
+	const dashedActive =
+		outlineActive &&
+		outlineValues.dashed > 0.5 &&
+		strokeMatteMap != null;
+	const hardActive =
+		outlineActive &&
+		!dashedActive &&
+		outlineValues.hard > 0.5 &&
+		dilatedMatteMap != null;
 	uniforms.uOutlineEnabled.value = outlineActive ? 1 : 0;
 	uniforms.uOutlineWidth.value = outlineValues.widthPx;
 	uniforms.uDashPeriod.value = outlineValues.dashPeriodPx;
 	uniforms.uOutlineOpacity.value = outlineValues.opacity;
-	uniforms.uOutlineDashed.value = outlineValues.dashed;
+	uniforms.uOutlineDashed.value = dashedActive ? 1 : 0;
+	uniforms.uOutlineHard.value = hardActive ? 1 : 0;
 	uniforms.uOutlineColor.value.copy(outlineValues.color);
+	uniforms.uSmartMatteDilatedMap.value = hardActive
+		? dilatedMatteMap
+		: FALLBACK_MATTE_TEXTURE;
+	uniforms.uSmartMatteStrokeMap.value = dashedActive
+		? strokeMatteMap
+		: FALLBACK_MATTE_TEXTURE;
 }

@@ -113,4 +113,32 @@ describe("project package zip", () => {
 		const parsed = await parseProjectPackageZip({ bytes });
 		expect(parsed.assets).toHaveLength(0);
 	});
+
+	test("keeps smart-matte bakes in the package even if marked ephemeral", async () => {
+		const built = await buildProjectPackageZip({
+			project: sampleProject,
+			assets: [
+				{
+					metadata: {
+						id: "matte-1",
+						name: "smart-matte:clip.mp4",
+						type: "video",
+						size: 4,
+						lastModified: Date.now(),
+						ephemeral: true,
+						role: "smartMatte",
+					},
+					file: new File([new Uint8Array([1, 2, 3, 4])], "matte.mp4", {
+						type: "video/mp4",
+					}),
+				},
+			],
+		});
+
+		const bytes = new Uint8Array(await built.blob.arrayBuffer());
+		const parsed = await parseProjectPackageZip({ bytes });
+		expect(parsed.assets).toHaveLength(1);
+		expect(parsed.assets[0]?.metadata.id).toBe("matte-1");
+		expect(parsed.assets[0]?.metadata.role).toBe("smartMatte");
+	});
 });

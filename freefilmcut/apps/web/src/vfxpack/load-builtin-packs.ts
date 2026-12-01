@@ -1,12 +1,16 @@
-import { loadVfxPackFromFile } from "@/vfxpack/load-pack";
-import { usePackRegistry } from "@/vfxpack/pack-registry";
+import {
+	blobUrlFromPeekBytes,
+	peekVfxPackCatalog,
+} from "@/vfxpack/catalog-peek";
+import { markCatalogSourceDone } from "@/vfxpack/catalog-bootstrap";
+import { usePackCatalogStore } from "@/vfxpack/catalog-store";
+import type { PackCatalogEntry } from "@/vfxpack/catalog-types";
 import { normalizeVfxPackType } from "@/vfxpack/pack-placement";
 import type { PrimaryVfxPackType } from "@/vfxpack/types";
 
 /**
  * Built-in library packs under public/vfxpacks/.
- * Each folder has an index.json string array of filenames (include .vfxpack);
- * put the files next to that index. Startup fetch + register — no manual Import.
+ * Startup registers lightweight catalog rows only; full packs hydrate on demand.
  *
  *   stickers/index.json           → type sticker
  *   effects/index.json            → type effect
@@ -55,9 +59,8 @@ async function loadFolder(
 	for (const name of names) {
 		try {
 			const fileName = name.endsWith(".vfxpack") ? name : `${name}.vfxpack`;
-			const response = await fetch(
-				`/vfxpacks/${folder}/${encodeURIComponent(fileName)}`,
-			);
+			const url = `/vfxpacks/${folder}/${encodeURIComponent(fileName)}`;
+			const response = await fetch(url);
 			if (!response.ok) {
 				console.warn(
 					`[FreeFilmCut] builtin missing ${folder}/${fileName} (index entry: ${name})`,
@@ -65,29 +68,69 @@ async function loadFolder(
 				continue;
 			}
 			const blob = await response.blob();
-			const file = new File([blob], fileName, { type: "application/zip" });
-			const pack = await loadVfxPackFromFile({ file });
-			const type = normalizeVfxPackType(pack.type);
+			const peek = await peekVfxPackCatalog({ file: blob });
+			const type = normalizeVfxPackType(peek.type);
 			if (allowed && !allowed.includes(type)) {
 				console.warn(
-					`[FreeFilmCut] builtin ${folder}/${fileName} type=${pack.type}, expected ${allowed.join("|")} — not registered`,
+					`[FreeFilmCut] builtin ${folder}/${fileName} type=${peek.type}, expected ${allowed.join("|")} — not registered`,
 				);
 				continue;
 			}
-			usePackRegistry.getState().registerPack(pack);
+
+			const posterUrl =
+				peek.posterBytes && peek.posterPath
+					? blobUrlFromPeekBytes({
+							bytes: peek.posterBytes,
+							pathHint: peek.posterPath,
+						})
+					: null;
+			const hoverUrl =
+				peek.hoverBytes && peek.hoverPath
+					? blobUrlFromPeekBytes({
+							bytes: peek.hoverBytes,
+							pathHint: peek.hoverPath,
+						})
+					: null;
+
+			const entry: PackCatalogEntry = {
+				id: peek.id,
+				type,
+				displayName: peek.displayName,
+				sourceFileName: fileName,
+				origin: "builtin",
+				storageKey: url,
+				posterUrl,
+				hoverUrl,
+				posterPath: peek.posterPath,
+				hoverPath: peek.hoverPath,
+				version: peek.version,
+				updatedAt: 0,
+				phase: peek.phase,
+				durationSec: peek.durationSec,
+			};
+			usePackCatalogStore.getState().upsertEntry(entry);
 		} catch (error) {
 			console.warn("[FreeFilmCut] builtin pack skipped", folder, name, error);
 		}
 	}
 }
 
-/** Load all built-in .vfxpack libraries once per session. */
+/** Load all built-in .vfxpack libraries once per session (catalog rows only). */
 export function loadBuiltinVfxPacks(): void {
-	if (started || typeof window === "undefined") return;
+	if (typeof window === "undefined") return;
+	if (started) {
+		// HMR / remount: rows already in catalog; still unblock bootstrap latch.
+		markCatalogSourceDone();
+		return;
+	}
 	started = true;
 	void (async () => {
-		for (const entry of BUILTIN_FOLDERS) {
-			await loadFolder(entry.folder, entry.allowed);
+		try {
+			for (const entry of BUILTIN_FOLDERS) {
+				await loadFolder(entry.folder, entry.allowed);
+			}
+		} finally {
+			markCatalogSourceDone();
 		}
 	})();
 }

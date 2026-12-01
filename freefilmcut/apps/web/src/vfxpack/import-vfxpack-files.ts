@@ -1,5 +1,7 @@
 import { toast } from "sonner";
+import { usePackCatalogStore } from "@/vfxpack/catalog-store";
 import { loadVfxPackFromFile } from "@/vfxpack/load-pack";
+import { noteHydratedPack } from "@/vfxpack/pack-hydrate";
 import { usePackRegistry } from "@/vfxpack/pack-registry";
 import { persistUserVfxPackFile } from "@/vfxpack/persisted-user-packs";
 import {
@@ -40,28 +42,31 @@ export async function importVfxPackFiles({
 
 	const imported: LoadedVfxPack[] = [];
 	const registerPack = usePackRegistry.getState().registerPack;
+	const catalog = usePackCatalogStore.getState();
 
 	for (const file of packFiles) {
 		try {
-			const existingByName = usePackRegistry
-				.getState()
-				.packs.find(
-					(p) =>
-						p.sourceFileName &&
-						p.sourceFileName.toLowerCase() === file.name.toLowerCase(),
-				);
+			const existingByName = catalog.entries.find(
+				(p) =>
+					p.sourceFileName &&
+					p.sourceFileName.toLowerCase() === file.name.toLowerCase(),
+			);
 			const pack = await loadVfxPackFromFile({ file });
 			const type = normalizeVfxPackType(pack.type);
 			// Face FX is temporarily hidden in the NLE until the feature is stable.
 			if (type === "face-fx") {
 				toast.message(`Skipped ${pack.displayName}`, {
-					description: "Face FX packs are temporarily unavailable in the editor.",
+					description:
+						"Face FX packs are temporarily unavailable in the editor.",
 				});
 				continue;
 			}
-			const existingById = usePackRegistry.getState().getPack(pack.id);
+			const existingById =
+				catalog.getEntry(pack.id) ||
+				usePackRegistry.getState().getPack(pack.id);
 			await persistUserVfxPackFile({ file, pack });
 			registerPack(pack);
+			noteHydratedPack(pack.id);
 			imported.push(pack);
 			const placement = getVfxPackPlacement({ type: pack.type });
 			const replaced = Boolean(existingById || existingByName);

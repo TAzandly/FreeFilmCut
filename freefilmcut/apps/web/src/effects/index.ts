@@ -11,7 +11,7 @@ import {
 	isVfxPackEffectType,
 	VFXPACK_SCENE_SHADER,
 } from "@/vfxpack/effect-id";
-import { getPackRegistrySnapshot } from "@/vfxpack/pack-registry";
+import { getPackRegistrySnapshot, lookupPack } from "@/vfxpack/pack-registry";
 import {
 	normalizeExposedParams,
 	buildDefaultExposedParamValues,
@@ -50,7 +50,7 @@ export function buildDefaultEffectInstance({
 }): Effect {
 	if (isVfxPackEffectType({ effectType })) {
 		const packId = effectType.slice("vfxpack:".length);
-		const pack = getPackRegistrySnapshot().packs.find((p) => p.id === packId);
+		const pack = lookupPack(packId);
 		const exposed = normalizeExposedParams({
 			manifest: pack?.manifest,
 			scene: pack?.scene ?? null,

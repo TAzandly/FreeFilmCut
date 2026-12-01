@@ -22,10 +22,13 @@ import { ElementParamsTab } from "@/components/editor/panels/properties/componen
 import { useElementPreview } from "@/timeline/hooks/use-element-preview";
 import { useEditor } from "@/editor/use-editor";
 import { usePackRegistry } from "@/vfxpack/pack-registry";
+import { usePackCatalogStore } from "@/vfxpack/catalog-store";
+import type { PackCatalogEntry } from "@/vfxpack/catalog-types";
+import { ensureHydratedPack } from "@/vfxpack/pack-hydrate";
 import { normalizeVfxPackType } from "@/vfxpack/pack-placement";
-import { packLibraryThumb } from "@/vfxpack/preview-assets";
 import { VfxPackImportButton } from "@/vfxpack/components/vfxpack-import-button";
 import type { LoadedVfxPack } from "@/vfxpack/types";
+import { LazyCatalogThumb } from "@/components/editor/panels/assets/virtual-resource-grid";
 import { textAnimPackDuration } from "@/vfxpack/text-anim-motion";
 import { isEmbeddedTextAnimPackId } from "@/vfxpack/text-template-textanim";
 import { mediaTimeFromSeconds, mediaTimeToSeconds, addMediaTime } from "@/wasm";
@@ -782,7 +785,7 @@ function BubblesTab() {
 /** Switch text-template pack on the selected clip (Assets → Text templates source). fcc-tl-flower-63 */
 function TemplatesTab({ element, trackId }: { element: TextElement; trackId: string }) {
 	const editor = useEditor();
-	const packs = usePackRegistry((state) => state.packs);
+	const packs = usePackCatalogStore((state) => state.entries);
 	const { renderElement } = useElementPreview({
 		trackId,
 		elementId: element.id,
@@ -795,7 +798,9 @@ function TemplatesTab({ element, trackId }: { element: TextElement; trackId: str
 	);
 	const selectedId = renderElement.textTemplatePackId ?? null;
 
-	const applyTemplate = (pack: LoadedVfxPack) => {
+	const applyTemplate = async (entry: PackCatalogEntry) => {
+		const pack = await ensureHydratedPack(entry.id);
+		if (!pack) return;
 		const params = { ...(renderElement.params ?? {}) } as ParamValues;
 		const applied = buildTextTemplateApply(pack);
 		// Keep the user's typed content when switching template type (same rule as Effects apply).
@@ -823,7 +828,7 @@ function TemplatesTab({ element, trackId }: { element: TextElement; trackId: str
 						textStickers: applied.textStickers,
 						textTemplateMediaPlayers: applied.textTemplateMediaPlayers,
 						textFxStack: applied.textFxStack,
-						textAnims: applied.textAnims,
+						...(applied.textAnims ? { textAnims: applied.textAnims } : {}),
 					},
 				},
 			],
@@ -854,12 +859,13 @@ function TemplatesTab({ element, trackId }: { element: TextElement; trackId: str
 				>
 					{templates.map((pack) => {
 						const active = selectedId === pack.id;
-						const { poster } = packLibraryThumb({ pack });
 						return (
 							<button
 								key={pack.id}
 								type="button"
-								onClick={() => applyTemplate(pack)}
+								onClick={() => {
+									void applyTemplate(pack);
+								}}
 								className={cn(
 									"flex flex-col items-center gap-1 rounded-md p-1",
 									active && "bg-secondary",
@@ -871,14 +877,8 @@ function TemplatesTab({ element, trackId }: { element: TextElement; trackId: str
 										active ? "border-primary" : "border-transparent",
 									)}
 								>
-									{poster ? (
-										// eslint-disable-next-line @next/next/no-img-element
-										<img
-											src={poster}
-											alt={pack.displayName}
-											className="size-full object-cover"
-											draggable={false}
-										/>
+									{pack.posterUrl ? (
+										<LazyCatalogThumb entry={pack} />
 									) : (
 										<div className="text-muted-foreground flex size-full items-center justify-center px-1 text-center text-[10px]">
 											{pack.displayName}
@@ -1052,7 +1052,10 @@ function EffectsTab({ element, trackId }: { element: TextElement; trackId: strin
 }
 
 function packTextAnimDuration(pack: LoadedVfxPack | undefined): number {
-	return textAnimPackDuration(pack, null);
+	return textAnimPackDuration(
+		pack as Parameters<typeof textAnimPackDuration>[0],
+		null,
+	);
 }
 
 function TextAnimationPage({
@@ -1063,7 +1066,7 @@ function TextAnimationPage({
 	trackId: string;
 }) {
 	const editor = useEditor();
-	const packs = usePackRegistry((state) => state.packs);
+	const packs = usePackCatalogStore((state) => state.entries);
 	const [phase, setPhase] = useState<AnimPhase>("in");
 	const [query, setQuery] = useState("");
 	const [searchOpen, setSearchOpen] = useState(false);
@@ -1075,7 +1078,7 @@ function TextAnimationPage({
 			if (normalizeVfxPackType(pack.type) !== "text-anim") return false;
 			// fcc-tl-flower-62: hide text-template virtual packs from flower Animation library
 			if (isEmbeddedTextAnimPackId(pack.id)) return false;
-			const packPhase = pack.manifest.phase ?? pack.manifest.textAnim?.category;
+			const packPhase = pack.phase;
 			const resolved =
 				packPhase === "in" || packPhase === "out" || packPhase === "loop"
 					? packPhase
@@ -1094,11 +1097,17 @@ function TextAnimationPage({
 	}, []);
 
 	const durationOf = (packId: string | null | undefined) => {
-		// Phase length = animation resource timeline only (no Duration override).
-		return packTextAnimDuration(packs.find((pack) => pack.id === packId));
+		const entry = packs.find((pack) => pack.id === packId);
+		if (entry?.durationSec && entry.durationSec > 0) return entry.durationSec;
+		if (!packId) return 0;
+		const hydrated = usePackRegistry
+			.getState()
+			.packs.find((p) => p.id === packId);
+		return packTextAnimDuration(hydrated as LoadedVfxPack | undefined);
 	};
 
 	const assign = (packId: string | null) => {
+		if (packId) void ensureHydratedPack(packId);
 		const current = element.textAnims ?? {};
 		editor.timeline.updateElements({
 			updates: [
@@ -1213,7 +1222,7 @@ function TextAnimationPage({
 									active={pack.id === selectedId}
 									onClick={() => assign(pack.id)}
 								>
-									<TextAnimThumb pack={pack} />
+									<LazyCatalogThumb entry={pack} className="object-contain" />
 								</AnimChoice>
 							))}
 						</div>
@@ -1228,40 +1237,6 @@ function TextAnimationPage({
 				</TabsContent>
 			</Tabs>
 		</div>
-	);
-}
-
-function TextAnimThumb({ pack }: { pack: LoadedVfxPack }) {
-	const { poster, hover } = packLibraryThumb({ pack });
-	const imgRef = useRef<HTMLImageElement>(null);
-	const [hovering, setHovering] = useState(false);
-	useEffect(() => {
-		const img = imgRef.current;
-		if (!img) return;
-		if (hovering && hover) {
-			img.src = "";
-			img.src = hover;
-			return;
-		}
-		if (poster) img.src = poster;
-	}, [hovering, hover, poster]);
-	if (!poster) {
-		return (
-			<div className="text-muted-foreground flex size-full items-center justify-center px-1 text-center text-[9px] leading-tight">
-				{(pack.displayName || pack.id).slice(0, 8)}
-			</div>
-		);
-	}
-	return (
-		// eslint-disable-next-line @next/next/no-img-element
-		<img
-			ref={imgRef}
-			src={poster}
-			alt=""
-			className="size-full object-cover"
-			onMouseEnter={() => setHovering(true)}
-			onMouseLeave={() => setHovering(false)}
-		/>
 	);
 }
 

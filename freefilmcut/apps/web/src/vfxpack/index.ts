@@ -19,7 +19,35 @@ export {
 	getPackRegistrySnapshot,
 	subscribePackRegistry,
 	onPackRegistered,
+	lookupPack,
+	pinHydratedPackIds,
 } from "@/vfxpack/pack-registry";
+export type {
+	PackCatalogEntry,
+	PackCatalogOrigin,
+	CatalogSource,
+	CatalogListArgs,
+	CatalogListResult,
+} from "@/vfxpack/catalog-types";
+export {
+	usePackCatalogStore,
+	getPackCatalogSnapshot,
+} from "@/vfxpack/catalog-store";
+export {
+	ensureHydratedPack,
+	getPackOrRequestHydrate,
+	getHydratedPackSync,
+	pinPackId,
+	unpinPackId,
+	PACK_HYDRATE_LRU_LIMIT,
+} from "@/vfxpack/pack-hydrate";
+export {
+	listResourceCatalog,
+	localUserPackSource,
+	marketplaceCatalogSource,
+	listCatalogSources,
+} from "@/vfxpack/catalog-sources";
+export { useResourceCatalog } from "@/vfxpack/use-resource-catalog";
 export {
 	buildPackScene,
 	disposeBuiltPackScene,

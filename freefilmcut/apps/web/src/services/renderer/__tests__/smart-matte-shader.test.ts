@@ -26,7 +26,7 @@ describe("resolveSmartMatteOutlineUniforms", () => {
 		const u = resolveSmartMatteOutlineUniforms({
 			outline: {
 				enabled: true,
-				style: "solid",
+				style: "soft",
 				color: "#FFFFFF",
 				size: 50,
 				opacity: 100,
@@ -36,13 +36,14 @@ describe("resolveSmartMatteOutlineUniforms", () => {
 		expect(u.widthPx).toBe(6);
 		expect(u.opacity).toBe(1);
 		expect(u.dashed).toBe(0);
+		expect(u.hard).toBe(0);
 	});
 
 	test("maps endpoints of size and distance sliders", () => {
 		const narrow = resolveSmartMatteOutlineUniforms({
 			outline: {
 				enabled: true,
-				style: "solid",
+				style: "soft",
 				color: "#FFFFFF",
 				size: 0,
 				opacity: 50,
@@ -58,7 +59,7 @@ describe("resolveSmartMatteOutlineUniforms", () => {
 		const wide = resolveSmartMatteOutlineUniforms({
 			outline: {
 				enabled: true,
-				style: "solid",
+				style: "soft",
 				color: "#FFFFFF",
 				size: 100,
 				opacity: 100,
@@ -83,14 +84,32 @@ describe("resolveSmartMatteOutlineUniforms", () => {
 			},
 		});
 		expect(u.dashed).toBe(1);
+		expect(u.hard).toBe(0);
 		expect(u.opacity).toBe(1);
+	});
+
+	test("hard sets hard flag and keeps opacity", () => {
+		const u = resolveSmartMatteOutlineUniforms({
+			outline: {
+				enabled: true,
+				style: "hard",
+				color: "#00FF00",
+				size: 50,
+				opacity: 80,
+				distance: 0,
+			},
+		});
+		expect(u.hard).toBe(1);
+		expect(u.dashed).toBe(0);
+		expect(u.opacity).toBeCloseTo(0.8);
+		expect(u.widthPx).toBe(6);
 	});
 
 	test("parses #RRGGBB outline color to vec3", () => {
 		const u = resolveSmartMatteOutlineUniforms({
 			outline: {
 				enabled: true,
-				style: "solid",
+				style: "soft",
 				color: "#FF0000",
 				size: 10,
 				opacity: 100,
@@ -120,7 +139,7 @@ describe("injectSmartMatteShader", () => {
 		expect(matteIndex).toBeLessThan(alphaTestIndex);
 	});
 
-	test("declares outline uniforms and edge stroke branch", () => {
+	test("declares outline uniforms and soft / hard / dashed path branches", () => {
 		const result = injectSmartMatteShader({ fragmentShader: FRAGMENT });
 
 		expect(result).toContain("uniform float uOutlineEnabled;");
@@ -128,15 +147,23 @@ describe("injectSmartMatteShader", () => {
 		expect(result).toContain("uniform float uDashPeriod;");
 		expect(result).toContain("uniform float uOutlineOpacity;");
 		expect(result).toContain("uniform float uOutlineDashed;");
+		expect(result).toContain("uniform float uOutlineHard;");
+		expect(result).toContain("uniform sampler2D uSmartMatteDilatedMap;");
+		expect(result).toContain("uniform sampler2D uSmartMatteStrokeMap;");
 		expect(result).toContain("uniform vec3 uOutlineColor;");
 		expect(result).toContain("uOutlineEnabled > 0.5");
+		expect(result).toContain("uOutlineDashed > 0.5");
+		expect(result).toContain("uOutlineHard > 0.5");
+		expect(result).toContain("texture2D(uSmartMatteStrokeMap, vMapUv)");
+		expect(result).toContain("max(dilated - m, 0.0)");
+		expect(result).toContain("baseA * max(m, strokeA)");
 		expect(result).toContain("fwidth(m)");
 		expect(result).toContain("edge * (1.0 - m)");
 		expect(result).toContain(
-			"fract((gl_FragCoord.x + gl_FragCoord.y) / uDashPeriod)",
-		);
-		expect(result).toContain(
 			"mix(diffuseColor.rgb, uOutlineColor, stroke * uOutlineOpacity)",
+		);
+		expect(result).not.toContain(
+			"fract((gl_FragCoord.x + gl_FragCoord.y) / uDashPeriod)",
 		);
 
 		const outlineBranch = result.indexOf("uOutlineEnabled > 0.5");

@@ -3,6 +3,9 @@
  * Combo is mutually exclusive with in/out. Overlapping in+out compress symmetrically.
  */
 
+import { resolveVfxPackDurationSeconds } from "@/vfxpack/duration";
+import type { VfxManifest } from "@/vfxpack/types";
+
 export type MediaAnimSlot = {
 	packId: string;
 	/** Playback window length in seconds (time-remaps pack native duration). */
@@ -19,18 +22,22 @@ export type MediaAnimPhase = "in" | "out" | "combo";
 
 export type MediaAnimSpan = [number, number];
 
+/** Pack timeline length used for 1:1 slot defaults and time-remap. */
 export function mediaAnimPackNativeDuration({
 	pack,
 }: {
 	pack:
 		| {
-				manifest?: { duration?: number };
+				manifest?: VfxManifest | { duration?: number; timelines?: Array<{ duration?: number }> };
 		  }
 		| null
 		| undefined;
 }): number {
-	const d = Number(pack?.manifest?.duration);
-	return Number.isFinite(d) && d > 0 ? d : 1;
+	return (
+		resolveVfxPackDurationSeconds({
+			manifest: pack?.manifest as VfxManifest | null | undefined,
+		}) ?? 1
+	);
 }
 
 	/**

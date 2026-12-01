@@ -1,9 +1,36 @@
 import { describe, expect, test } from "bun:test";
 import {
 	activeMediaAnimAtTime,
+	mediaAnimPackNativeDuration,
 	mediaAnimPackTime,
 	mediaAnimSpans,
 } from "@/vfxpack/media-anim";
+
+describe("mediaAnimPackNativeDuration", () => {
+	test("uses manifest.duration when present", () => {
+		expect(
+			mediaAnimPackNativeDuration({
+				pack: { manifest: { duration: 0.5 } as never },
+			}),
+		).toBe(0.5);
+	});
+
+	test("falls back to max timeline duration", () => {
+		expect(
+			mediaAnimPackNativeDuration({
+				pack: {
+					manifest: {
+						timelines: [{ duration: 0.8 }, { duration: 1.2 }],
+					} as never,
+				},
+			}),
+		).toBe(1.2);
+	});
+
+	test("defaults to 1 when missing", () => {
+		expect(mediaAnimPackNativeDuration({ pack: null })).toBe(1);
+	});
+});
 
 describe("mediaAnimSpans", () => {
 	test("combo uses assignment duration, not full clip", () => {

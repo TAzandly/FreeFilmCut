@@ -95,7 +95,10 @@ export async function buildProjectPackageZip({
 	files[`${root}project.json`] = strToU8(JSON.stringify(project, null, 2));
 
 	for (const asset of assets) {
-		if (asset.metadata.ephemeral) continue;
+		// Keep baked smart mattes in the package so import/export does not re-infer.
+		if (asset.metadata.ephemeral && asset.metadata.role !== "smartMatte") {
+			continue;
+		}
 
 		const filePath = `media/files/${asset.metadata.id}`;
 		const bytes = new Uint8Array(await asset.file.arrayBuffer());

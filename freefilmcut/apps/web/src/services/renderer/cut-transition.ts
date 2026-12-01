@@ -28,6 +28,12 @@ import {
 	type Transform,
 } from "@/rendering";
 import { resolveTransformAtTime } from "@/rendering/animation-values";
+import {
+	isSmartMatteCompositorReady,
+	readSmartMatteFromParams,
+	type SmartMatteSettings,
+} from "@/smart-matte/settings";
+import { resolveSmartMatteVideoFrame } from "@/smart-matte/video-frame";
 import type {
 	ImageElement,
 	MediaAnimAssignment,
@@ -44,13 +50,15 @@ import {
 } from "@/timeline/transitions";
 import { mediaTimeToSeconds } from "@/wasm";
 import { resolveVfxPackDurationSeconds } from "@/vfxpack/duration";
-import { getPackRegistrySnapshot } from "@/vfxpack/pack-registry";
+import { getPackRegistrySnapshot, lookupPack } from "@/vfxpack/pack-registry";
 import { videoCache } from "@/services/video-cache/service";
 import { measureSpanAsync } from "@/diagnostics/render-perf";
 import { loadImageSource } from "./nodes/image-node";
 import type {
 	CutTransitionComposite,
 	CutTransitionSide,
+	ResolvedSmartMatteFrame,
+	SmartMatteSourceBinding,
 } from "./nodes/visual-node";
 
 /**
@@ -75,13 +83,16 @@ export type TransitionMediaSource = {
 	colorGrade: ColorGradeSettings;
 	/** Base color correction — applied to media (not fill) for uFrom/uTo. */
 	colorCorrection: ColorCorrectionSettings;
-	/** Active beauty params (null when inactive) — applied to media for uFrom/uTo. */
-	beauty?: ClipBeautyParams | null;
-	/** Timeline element id (beauty analysis key). */
-	elementId?: string;
-	/** Clip-anim assignment — baked into media (not fill) for uFrom/uTo. */
-	mediaAnims?: MediaAnimAssignment;
-} & (
+		/** Active beauty params (null when inactive) — applied to media for uFrom/uTo. */
+		beauty?: ClipBeautyParams | null;
+		/** Timeline element id (beauty analysis key). */
+		elementId?: string;
+		/** Clip-anim assignment — baked into media (not fill) for uFrom/uTo. */
+		mediaAnims?: MediaAnimAssignment;
+		/** Smart matte — baked into media (not fill) for uFrom/uTo. */
+		smartMatte?: SmartMatteSettings | null;
+		smartMatteSource?: SmartMatteSourceBinding;
+	} & (
 	| {
 			kind: "video";
 			mediaId: string;
@@ -178,7 +189,7 @@ export function authorPackTimelineDurationSec({
 }: {
 	packId: string;
 }): number | null {
-	const pack = getPackRegistrySnapshot().packs.find((entry) => entry.id === packId);
+	const pack = lookupPack(packId);
 	if (!pack) return null;
 	return resolveVfxPackDurationSeconds({ manifest: pack.manifest });
 }
@@ -212,45 +223,127 @@ function isHiddenElement(element: { hidden?: boolean }): boolean {
 	return element.hidden === true;
 }
 
-function toTransitionMedia({
-	element,
-	mediaMap,
-	imageMaxSourceSize,
-}: {
-	element: VideoElement | ImageElement;
-	mediaMap: Map<string, MediaAsset>;
-	imageMaxSourceSize?: number;
-}): TransitionMediaSource | null {
-	const media = mediaMap.get(element.mediaId);
-	if (!media?.file || !media.url) return null;
-	const backgroundFill = readBackgroundFillFromParams({
-		params: element.params,
-	});
-	const fillStyleUrl =
-		backgroundFill.mode === "style"
-			? resolveBackgroundFillStyleUrl({ styleId: backgroundFill.styleId })
-			: null;
-		const colorGrade = readColorGradeFromParams({ params: element.params });
-		const colorCorrection = readColorCorrectionFromParams({
+	function transitionSmartMatteBinding({
+		element,
+		mediaMap,
+	}: {
+		element: VideoElement | ImageElement;
+		mediaMap: Map<string, MediaAsset>;
+	}): {
+		smartMatte?: SmartMatteSettings;
+		smartMatteSource?: SmartMatteSourceBinding;
+	} {
+		const smartMatte = readSmartMatteFromParams({ params: element.params });
+		if (!isSmartMatteCompositorReady(smartMatte)) return {};
+		const asset = mediaMap.get(smartMatte.matteAssetId ?? "");
+		if (!asset?.file) return {};
+		if (asset.type !== "image" && asset.type !== "video") return {};
+		if (!asset.url) {
+			asset.url = URL.createObjectURL(asset.file);
+		}
+		return {
+			smartMatte,
+			smartMatteSource: {
+				matteAssetId: smartMatte.matteAssetId as string,
+				url: asset.url,
+				file: asset.file,
+				type: asset.type,
+				...(asset.type === "video"
+					? { matteOriginSec: smartMatte.matteOriginSec }
+					: {}),
+			},
+		};
+	}
+
+	async function resolveTransitionSmartMatteFrame({
+		binding,
+		sourceTimeSec,
+		streamKey,
+	}: {
+		binding: SmartMatteSourceBinding;
+		sourceTimeSec: number;
+		streamKey?: string;
+	}): Promise<ResolvedSmartMatteFrame | null> {
+		try {
+			if (binding.type === "video") {
+				const originSec =
+					typeof binding.matteOriginSec === "number" &&
+					Number.isFinite(binding.matteOriginSec)
+						? binding.matteOriginSec
+						: 0;
+				const frame = await resolveSmartMatteVideoFrame({
+					matteAssetId: binding.matteAssetId,
+					file: binding.file,
+					url: binding.url,
+					timeSec: Math.max(0, sourceTimeSec - originSec),
+					streamKey: streamKey
+						? `${streamKey}:smart-matte`
+						: undefined,
+				});
+				if (!frame) return null;
+				return {
+					source: frame.source,
+					width: frame.width,
+					height: frame.height,
+					frameKey: frame.frameKey,
+				};
+			}
+			const matte = await loadImageSource({ url: binding.url });
+			return {
+				source: matte.source,
+				width: matte.width,
+				height: matte.height,
+			};
+		} catch (error) {
+			console.warn(
+				"[smart-matte] failed to resolve transition matte frame",
+				error,
+			);
+			return null;
+		}
+	}
+
+	function toTransitionMedia({
+		element,
+		mediaMap,
+		imageMaxSourceSize,
+	}: {
+		element: VideoElement | ImageElement;
+		mediaMap: Map<string, MediaAsset>;
+		imageMaxSourceSize?: number;
+	}): TransitionMediaSource | null {
+		const media = mediaMap.get(element.mediaId);
+		if (!media?.file || !media.url) return null;
+		const backgroundFill = readBackgroundFillFromParams({
 			params: element.params,
 		});
-		const timing = {
-			elementStart: element.startTime,
-			elementDuration: element.duration,
-			trimStart: element.trimStart,
-			trimEnd: element.trimEnd,
-			sourceDuration: element.sourceDuration,
-			transform: buildTransformFromParams({ params: element.params }),
-			opacity: readOpacityFromParams({ params: element.params }),
-			animations: element.animations,
-			backgroundFill,
-			fillStyleUrl,
-			colorGrade,
-			colorCorrection,
-			beauty: resolveBeautyFromParams({ params: element.params }),
-			elementId: element.id,
-			mediaAnims: element.mediaAnims,
-		};
+		const fillStyleUrl =
+			backgroundFill.mode === "style"
+				? resolveBackgroundFillStyleUrl({ styleId: backgroundFill.styleId })
+				: null;
+			const colorGrade = readColorGradeFromParams({ params: element.params });
+			const colorCorrection = readColorCorrectionFromParams({
+				params: element.params,
+			});
+			const smartMatteBind = transitionSmartMatteBinding({ element, mediaMap });
+			const timing = {
+				elementStart: element.startTime,
+				elementDuration: element.duration,
+				trimStart: element.trimStart,
+				trimEnd: element.trimEnd,
+				sourceDuration: element.sourceDuration,
+				transform: buildTransformFromParams({ params: element.params }),
+				opacity: readOpacityFromParams({ params: element.params }),
+				animations: element.animations,
+				backgroundFill,
+				fillStyleUrl,
+				colorGrade,
+				colorCorrection,
+				beauty: resolveBeautyFromParams({ params: element.params }),
+				elementId: element.id,
+				mediaAnims: element.mediaAnims,
+				...smartMatteBind,
+			};
 	if (element.type === "video" && media.type === "video") {
 		return {
 			...timing,
@@ -529,6 +622,30 @@ async function sampleSide({
 		animations: media.animations,
 		localTime,
 	});
+
+	let smartMatteFrame: ResolvedSmartMatteFrame | null = null;
+	const smartMatte =
+		media.smartMatte && isSmartMatteCompositorReady(media.smartMatte)
+			? media.smartMatte
+			: null;
+	if (smartMatte && media.smartMatteSource) {
+		const sampledTime = sampleTransitionSourceTime({
+			role,
+			timelineTime,
+			elementStart: media.elementStart,
+			elementDuration: media.elementDuration,
+			trimStart: media.trimStart,
+			trimEnd: media.trimEnd,
+			sourceDuration: media.sourceDuration,
+			cutTime,
+		});
+		smartMatteFrame = await resolveTransitionSmartMatteFrame({
+			binding: media.smartMatteSource,
+			sourceTimeSec: sampledTime.sourceTimeSec,
+			streamKey,
+		});
+	}
+
 	return {
 		source: raw.source,
 		sourceWidth: raw.width,
@@ -546,13 +663,16 @@ async function sampleSide({
 		clipLocalTime: mediaTimeToSeconds({ time: localTime }),
 		clipDurationSec: mediaTimeToSeconds({ time: media.elementDuration }),
 		...(media.mediaAnims ? { mediaAnims: media.mediaAnims } : {}),
+		...(smartMatte && smartMatteFrame
+			? { smartMatte, smartMatteFrame }
+			: {}),
 	};
 }
 
 /**
  * Sample outgoing A and incoming B (frames + placement, fill, grade,
- * clip-anim). Nothing is painted here: the compositor builds each side on the
- * GPU. Masks and clip effects are not included.
+ * clip-anim, smart matte). Nothing is painted here: the compositor builds each
+ * side on the GPU. Masks and clip effects are not included.
  */
 export async function sampleCutTransitionComposite({
 	binding,

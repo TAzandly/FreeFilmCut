@@ -7,7 +7,13 @@ import {
 import {
 	applySmartMatteToMaterial,
 	installSmartMattePatch,
+	resolveSmartMatteOutlineUniforms,
 } from "./smart-matte-material";
+import { MatteDilatePass } from "./matte-dilate-pass";
+import {
+	MatteDashedPass,
+	resolveMatteDashedParams,
+} from "./matte-dashed-pass";
 import {
 	applyColorCorrectionToMaterial,
 	applyColorGradeToMaterial,
@@ -64,6 +70,11 @@ import {
 	authoredAspectFromResolution,
 	type BuiltPackScene,
 	type BuiltPostProcess,
+	lookupPack,
+	pinHydratedPackIds,
+	ensureHydratedPack,
+	pinPackId,
+	unpinPackId,
 } from "@/vfxpack";
 import {
 	getPackVideoPreviewPlaying,
@@ -98,6 +109,7 @@ import {
 } from "@/vfxpack/text-template-scene-props";
 import type { ParamValues } from "@/params";
 import { resolveAppliedStickerPose } from "@/vfxpack/sticker-motion";
+import { usePackCatalogStore } from "@/vfxpack/catalog-store";
 import {
 	activeMediaAnimAtTime,
 	mediaAnimPackNativeDuration,
@@ -230,7 +242,7 @@ import {
 (function registerFccStickerPackLookup() {
 	setTextStickerPackLookup((packId: string, stickerId: string) => {
 		const pack =
-			getPackRegistrySnapshot().packs.find((e) => e.id === packId) || null;
+			lookupPack(packId) || null;
 		if (!pack?.scene || !Array.isArray((pack.scene as { nodes?: unknown[] }).nodes)) {
 			return null;
 		}
@@ -274,10 +286,17 @@ function resolveActiveMediaAnimForLayer(
 		clipDurationSec,
 	});
 	if (!active) return null;
-	const pack = getPackRegistrySnapshot().packs.find(
-		(entry) => entry.id === active.slot.packId,
-	);
-	const packNativeDurationSec = mediaAnimPackNativeDuration({ pack });
+	const pack = lookupPack(active.slot.packId);
+	let packNativeDurationSec = mediaAnimPackNativeDuration({ pack });
+	// Before hydrate finishes, prefer catalog timeline length over the 1s fallback.
+	if (!pack) {
+		const entry = usePackCatalogStore
+			.getState()
+			.getEntry(active.slot.packId);
+		if (typeof entry?.durationSec === "number" && entry.durationSec > 0) {
+			packNativeDurationSec = entry.durationSec;
+		}
+	}
 	return {
 		packId: active.slot.packId,
 		packTimeSec: mediaAnimPackTime({
@@ -484,6 +503,10 @@ class ThreeCompositor {
 	/** Save/restore around text RT / pack PP so video layers keep full viewport. */
 	private viewportScratch = new THREE.Vector4();
 	private scissorScratch = new THREE.Vector4();
+	/** Offscreen morphological dilate of smart matte for Hard outline. */
+	private matteDilatePass: MatteDilatePass | null = null;
+	/** Offscreen JFA + arc-length dashed path stroke. */
+	private matteDashedPass: MatteDashedPass | null = null;
 
 	/** Pin shared canvas/accum to export project size; null clears. */
 	setExportSizeLock(size: { width: number; height: number } | null) {
@@ -667,6 +690,11 @@ class ThreeCompositor {
 		this.blitMaterial = null;
 		this.presentMaterial = null;
 		this.blitMesh = null;
+
+		this.matteDilatePass?.dispose();
+		this.matteDilatePass = null;
+		this.matteDashedPass?.dispose();
+		this.matteDashedPass = null;
 
 		this.renderer?.dispose();
 		this.renderer = null;
@@ -952,6 +980,10 @@ class ThreeCompositor {
 		}
 
 		this.lastFramePackIds = framePackIds;
+		pinHydratedPackIds([
+			...framePackIds,
+			...getPackRegistrySnapshot().activeOverlayIds,
+		]);
 		this.releaseIdleLazyTargets();
 
 		/**
@@ -1774,7 +1806,7 @@ class ThreeCompositor {
 		fitMode: "crop" | "stretch";
 		resolution: { width?: number; height?: number } | null;
 	} | null {
-		const pack = getPackRegistrySnapshot().packs.find((p) => p.id === packId);
+		const pack = lookupPack(packId);
 		if (!pack) return null;
 		return {
 			type: String(pack.type || ""),
@@ -2159,7 +2191,7 @@ class ThreeCompositor {
 		const accumRT = this.accumRT;
 		if (!renderer || !target) return;
 
-		const pack = getPackRegistrySnapshot().packs.find((p) => p.id === packId);
+		const pack = lookupPack(packId);
 		const faceFx = normalizeFaceFx(pack?.manifest?.faceFx);
 		const belowTex =
 			belowInputOverride ??
@@ -2324,9 +2356,21 @@ class ThreeCompositor {
 		}
 		const built = this.packScenes.get(packId);
 		if (!built) {
-			// Scene still building; kick sync and skip this frame.
+			// Scene still building (common with catalog-only lazy hydrate).
 			this.ensurePackBuilt(packId);
-			if (clearFirst && target) {
+			void ensureHydratedPack(packId).then((pack) => {
+				if (pack) this.ensurePackBuilt(packId);
+			});
+			if (target && transitionInputs) {
+				// Never clear the cut to black while the pack loads — show the
+				// incoming side as a stand-in (matches pre-lazy eager packs).
+				this.blitTextureToTarget({
+					source: transitionInputs.texTo,
+					target,
+					flipY: false,
+					clear: true,
+				});
+			} else if (clearFirst && target) {
 				renderer.setRenderTarget(target);
 				renderer.clear();
 			}
@@ -2622,7 +2666,7 @@ class ThreeCompositor {
 					localTimeSec: clipLocalTime,
 					clipDurationSec,
 					motionForPack: (packId) => {
-						const pack = getPackRegistrySnapshot().packs.find((entry) => entry.id === packId);
+						const pack = lookupPack(packId);
 						return pack?.manifest.motion ?? null;
 					},
 				});
@@ -3196,7 +3240,7 @@ class ThreeCompositor {
 					props.textTemplatePackId || props.flowerTemplateId || null;
 				if (srcId) {
 					let sourcePack =
-						getPackRegistrySnapshot().packs.find((e) => e.id === srcId) ||
+						lookupPack(srcId) ||
 						null;
 					if (!sourcePack && !isFlowerPackCatalogLoaded()) {
 						try {
@@ -3205,7 +3249,7 @@ class ThreeCompositor {
 							/* ignore */
 						}
 						sourcePack =
-							getPackRegistrySnapshot().packs.find((e) => e.id === srcId) ||
+							lookupPack(srcId) ||
 							null;
 					}
 					if (sourcePack) {
@@ -3249,7 +3293,7 @@ class ThreeCompositor {
 				const mediaPlayers = props.textTemplateMediaPlayers;
 				let sourcePack =
 					tplPackId
-						? getPackRegistrySnapshot().packs.find((e) => e.id === tplPackId) ||
+						? lookupPack(tplPackId) ||
 							null
 						: null;
 				// Flower Effects art-text packs register during catalog load; await if raced.
@@ -3266,7 +3310,7 @@ class ThreeCompositor {
 						/* ignore */
 					}
 					sourcePack =
-						getPackRegistrySnapshot().packs.find((e) => e.id === tplPackId) ||
+						lookupPack(tplPackId) ||
 						null;
 				}
 				if (sourcePack && mediaPlayers && mediaPlayers.length) {
@@ -3374,14 +3418,14 @@ class ThreeCompositor {
 		}
 		let props = item.props;
 		const textAnimPayloadForPack = (packId: string) => {
-			let pack = getPackRegistrySnapshot().packs.find((entry) => entry.id === packId);
+			let pack = lookupPack(packId);
 			// fcc-tl-flower-61: revive ::embedded-textanim after refresh (virtual pack not persisted).
 			if (!pack && typeof packId === "string" && packId.endsWith("::embedded-textanim")) {
 				const parentId = packId.slice(0, -"::embedded-textanim".length);
-				const parent = getPackRegistrySnapshot().packs.find((entry) => entry.id === parentId);
+				const parent = lookupPack(parentId);
 				if (parent && normalizeVfxPackType(parent.type) === "text-template") {
 					ensureEmbeddedTextAnimFromTemplatePack(parent);
-					pack = getPackRegistrySnapshot().packs.find((entry) => entry.id === packId);
+					pack = lookupPack(packId);
 				}
 			}
 			if (!pack) return null;
@@ -3424,9 +3468,7 @@ class ThreeCompositor {
 		// fcc-tl-flower-61: rehydrate textAnims if lost, or ensure virtual pack for saved assignment.
 		let textAnimsForClip = item.textAnims;
 		if (props.textTemplatePackId) {
-			const tplPack = getPackRegistrySnapshot().packs.find(
-				(e) => e.id === props.textTemplatePackId,
-			);
+			const tplPack = lookupPack(props.textTemplatePackId,);
 			if (tplPack && normalizeVfxPackType(tplPack.type) === "text-template") {
 				const ensured = ensureEmbeddedTextAnimFromTemplatePack(tplPack);
 				const hasAssign =
@@ -3595,9 +3637,7 @@ class ThreeCompositor {
 				props.textFxStack as import("@/vfxpack/text-anim-motion").TextAnimPackPayload["postProcess"];
 			// Prefer template pack output contract when no textAnim phase is active.
 			if (!ppSourcePayload && props.textTemplatePackId) {
-				const tpl = getPackRegistrySnapshot().packs.find(
-					(e) => e.id === props.textTemplatePackId,
-				);
+				const tpl = lookupPack(props.textTemplatePackId,);
 				const mo = tpl
 					? (tpl.manifest as {
 							output?: { toneMapping?: string | number; toneMappingExposure?: number };
@@ -3624,9 +3664,7 @@ class ThreeCompositor {
 			typeof props.textTemplatePackId === "string"
 		) {
 			const src =
-				getPackRegistrySnapshot().packs.find(
-					(e) => e.id === props.textTemplatePackId,
-				) || null;
+				lookupPack(props.textTemplatePackId,) || null;
 			if (src) {
 				packPostProcess = samplePackAnimPostProcess(
 					src,
@@ -4012,8 +4050,7 @@ class ThreeCompositor {
 
 
 	private ensurePackBuilt(packId: string) {
-		const { packs } = getPackRegistrySnapshot();
-		const pack = packs.find((p) => p.id === packId);
+		const pack = lookupPack(packId);
 		if (!pack?.scene) return;
 
 		// Re-import (same id, new object) must rebuild so uInput shaders refresh.
@@ -4037,18 +4074,20 @@ class ThreeCompositor {
 		if (this.packBuildInFlight.has(packId)) return;
 
 		this.packBuildInFlight.add(packId);
+		// Hold LRU sticky pin for the whole async build so long-list eviction
+		// cannot revoke pack blob URLs while textures/geometries are still loading.
+		pinPackId(packId);
 		// Paired with `packSceneDispose`: both climbing every frame means a
 		// dispose/rebuild cycle, not a one-off rebuild after a pack re-import.
 		incrementCounter({ name: "packSceneBuild" });
 		const drawRenderer = this.renderer;
 		void buildPackScene({ pack, renderer: drawRenderer })
 			.then((built) => {
-				this.packBuildInFlight.delete(packId);
 				if (!built) return;
 				const stillNeeded =
 					this.lastFramePackIds.has(packId) ||
 					getPackRegistrySnapshot().activeOverlayIds.includes(packId) ||
-					getPackRegistrySnapshot().packs.some((p) => p.id === packId);
+					Boolean(lookupPack(packId));
 				if (!stillNeeded) {
 					disposeBuiltPackScene({ built });
 					return;
@@ -4069,10 +4108,16 @@ class ThreeCompositor {
 						this.initializedSize.height,
 					);
 				}
+				// Paused preview skips unchanged frames; wake after async build
+				// so cut transitions (e.g. 3D Cube) do not stay on a black clear.
+				bumpFlowerTextFrameEpoch();
 			})
 			.catch((error) => {
-				this.packBuildInFlight.delete(packId);
 				console.error("[FreeFilmCut] failed to build vfxpack scene", error);
+			})
+			.finally(() => {
+				this.packBuildInFlight.delete(packId);
+				unpinPackId(packId);
 			});
 	}
 
@@ -4292,10 +4337,61 @@ class ThreeCompositor {
 					smartMatteEntry.texture.needsUpdate = true;
 				}
 			}
+			let dilatedMatteMap: THREE.Texture | null = null;
+			let strokeMatteMap: THREE.Texture | null = null;
+			const outline = item.smartMatte?.outline;
+			if (
+				smartMatteEntry?.texture &&
+				outline?.enabled &&
+				this.renderer
+			) {
+				const outlineValues = resolveSmartMatteOutlineUniforms({
+					outline,
+				});
+				const matteW = Math.max(
+					1,
+					smartMatteEntry.width || entry.width || 1,
+				);
+				const matteH = Math.max(
+					1,
+					smartMatteEntry.height || entry.height || 1,
+				);
+				if (outline.style === "hard" && outlineValues.widthPx > 0) {
+					if (!this.matteDilatePass) {
+						this.matteDilatePass = new MatteDilatePass();
+					}
+					dilatedMatteMap = this.matteDilatePass.dilate({
+						renderer: this.renderer,
+						source: smartMatteEntry.texture,
+						radiusPx: outlineValues.widthPx,
+						width: matteW,
+						height: matteH,
+					});
+				} else if (
+					outline.style === "dashed" &&
+					outlineValues.widthPx > 0
+				) {
+					if (!this.matteDashedPass) {
+						this.matteDashedPass = new MatteDashedPass();
+					}
+					strokeMatteMap = this.matteDashedPass.build({
+						renderer: this.renderer,
+						source: smartMatteEntry.texture,
+						width: matteW,
+						height: matteH,
+						params: resolveMatteDashedParams({
+							widthPx: outlineValues.widthPx,
+							dashPeriodPx: outlineValues.dashPeriodPx,
+						}),
+					});
+				}
+			}
 			applySmartMatteToMaterial({
 				material,
 				smartMatte: item.smartMatte,
 				matteMap: smartMatteEntry?.texture ?? null,
+				dilatedMatteMap,
+				strokeMatteMap,
 			});
 			applyChromaKeyToMaterial({
 				material,
@@ -4465,7 +4561,10 @@ class ThreeCompositor {
 		});
 
 		const threeTexture = createTextureFromSource(texture.source);
-		threeTexture.colorSpace = THREE.SRGBColorSpace;
+		// Smart-matte coverage is linear 0..1 in R; sRGB would warp soft edges.
+		threeTexture.colorSpace = texture.id.includes(":smart-matte")
+			? THREE.NoColorSpace
+			: THREE.SRGBColorSpace;
 		threeTexture.flipY = false;
 		threeTexture.needsUpdate = true;
 

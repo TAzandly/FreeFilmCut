@@ -11,7 +11,7 @@ import { buildTransformFromParams } from "@/rendering";
 import { applyLiveDragToTransform } from "@/preview/live-drag-transform";
 import { stickerPackSourceSizeForElement } from "@/vfxpack/sticker-canvas";
 import { resolveAppliedStickerPose } from "@/vfxpack/sticker-motion";
-import { getPackRegistrySnapshot } from "@/vfxpack/pack-registry";
+import { getPackRegistrySnapshot, lookupPack } from "@/vfxpack/pack-registry";
 import type { StickerAnimAssignment } from "@/timeline";
 import { mediaTime, mediaTimeToSeconds } from "@/wasm";
 
@@ -88,9 +88,7 @@ function applyStickerAnimToBounds({
 			time: mediaTime({ ticks: duration }),
 		}),
 		motionForPack: (packId) => {
-			const pack = getPackRegistrySnapshot().packs.find(
-				(entry) => entry.id === packId,
-			);
+			const pack = lookupPack(packId,);
 			return pack?.manifest.motion ?? null;
 		},
 	});

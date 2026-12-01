@@ -14,6 +14,7 @@ import { useElementSelection } from "@/timeline/hooks/element/use-element-select
 import { usePropertiesStore } from "./stores/properties-store";
 import { getPropertiesConfig } from "./registry";
 import { usePackRegistry } from "@/vfxpack/pack-registry";
+import { usePackCatalogStore } from "@/vfxpack/catalog-store";
 import { cn } from "@/utils/ui";
 import { EmptyView } from "./empty-view";
 import { TransitionPropertiesView } from "./transition-properties-view";
@@ -29,6 +30,7 @@ export const PropertiesPanel = memo(function PropertiesPanel() {
 	const { selectedElements } = useElementSelection();
 	const { activeTabPerType, setActiveTab } = usePropertiesStore();
 	usePackRegistry((state) => state.packs);
+	usePackCatalogStore((state) => state.entries);
 
 	if (selectedTransition) {
 		return (

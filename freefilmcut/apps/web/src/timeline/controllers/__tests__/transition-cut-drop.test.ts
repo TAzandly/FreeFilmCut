@@ -26,6 +26,7 @@ import type {
 	VideoTrack,
 } from "@/timeline";
 import { getVfxPackPlacement } from "@/vfxpack/pack-placement";
+import { usePackCatalogStore } from "@/vfxpack/catalog-store";
 import { usePackRegistry } from "@/vfxpack/pack-registry";
 import type { LoadedVfxPack } from "@/vfxpack/types";
 import { mediaTime, TICKS_PER_SECOND, ZERO_MEDIA_TIME } from "@/wasm";
@@ -305,6 +306,7 @@ function transitionPack(): LoadedVfxPack {
 describe("DragDropController transition drop", () => {
 	afterEach(() => {
 		usePackRegistry.setState({ packs: [], activeOverlayIds: [] });
+		usePackCatalogStore.setState({ entries: [], ready: false });
 	});
 
 	test("upserts the cut and does not insert an element or clip effect", () => {
@@ -415,6 +417,100 @@ describe("DragDropController transition drop", () => {
 		expect(upserts).toHaveLength(1);
 		expect(inserts).toBe(0);
 		expect(clipEffects).toBe(0);
+		controller.destroy();
+	});
+
+	test("accepts catalog-only transition packs before hydrate", () => {
+		// Mimic builtin/user library: catalog row exists, registry empty.
+		usePackCatalogStore.getState().upsertEntry({
+			id: "cube",
+			type: "transition",
+			displayName: "3D Cube Trans",
+			sourceFileName: "cube.vfxpack",
+			origin: "user",
+			storageKey: "cube.vfxpack",
+			posterUrl: null,
+			hoverUrl: null,
+			posterPath: null,
+			hoverPath: null,
+			version: "1",
+			updatedAt: 0,
+		});
+
+		const upserts: Array<{ packId: string }> = [];
+		const main = videoTrack({
+			id: "main",
+			elements: [
+				videoElement({ id: "a", start: 0, duration: 2 * SECOND }),
+				videoElement({ id: "b", start: 2 * SECOND, duration: SECOND }),
+			],
+		});
+		const scene: SceneTracks = { overlay: [], main, audio: [] };
+		const dragSource = new TimelineDragSource();
+		dragSource.begin({
+			dataTransfer: {
+				setData() {},
+				effectAllowed: "copy",
+			} as unknown as DataTransfer,
+			dragData: {
+				id: "vfxpack:cube",
+				name: "3D Cube Trans",
+				type: "effect",
+				effectType: "vfxpack:cube",
+				targetElementTypes: [],
+			},
+		});
+
+		const config: DragDropConfig = {
+			zoomLevel: 1,
+			getContainerEl: () => null,
+			getHeaderEl: () => null,
+			getTracksScrollEl: () =>
+				({
+					getBoundingClientRect: () => ({
+						left: 0,
+						top: 0,
+						right: 800,
+						bottom: 400,
+						width: 800,
+						height: 400,
+						x: 0,
+						y: 0,
+						toJSON() {
+							return {};
+						},
+					}),
+					scrollLeft: 0,
+					scrollTop: 0,
+				}) as unknown as HTMLDivElement,
+			getActiveProjectFps: () => null,
+			getActiveProjectId: () => "project",
+			getSceneTracks: () => scene,
+			getCurrentPlayheadTime: () => ZERO_MEDIA_TIME,
+			getMediaAssets: () => [],
+			dragSource,
+			addMediaAsset: async () => null,
+			executeCommand: () => {},
+			insertElement: () => {},
+			addClipEffect: () => {},
+			upsertTransition: (args) => {
+				upserts.push({ packId: args.packId });
+			},
+		};
+
+		const controller = new DragDropController({
+			configRef: { current: config },
+		});
+		const cut = cutX({ ticks: 2 * SECOND });
+		const y = yInside({ tracks: [main], trackIndex: 0 });
+		controller.onDragOver(pointerEvent({ x: cut, y }).event);
+		expect(controller.dropTarget?.transitionCut).toMatchObject({
+			trackId: "main",
+			fromElementId: "a",
+			toElementId: "b",
+		});
+		controller.onDrop(pointerEvent({ x: cut, y }).event);
+		expect(upserts).toEqual([{ packId: "cube" }]);
 		controller.destroy();
 	});
 });

@@ -89,6 +89,9 @@ export type CutTransitionSide = {
 	clipLocalTime: number;
 	clipDurationSec: number;
 	mediaAnims?: MediaAnimAssignment;
+	/** Baked smart matte (same as normal clip layers) for uFrom / uTo sides. */
+	smartMatte?: SmartMatteSettings | null;
+	smartMatteFrame?: ResolvedSmartMatteFrame | null;
 };
 
 /** Dual-sampled cut: outgoing (from) and incoming (to) sides for a transition pack. */
@@ -104,6 +107,11 @@ export type SmartMatteSourceBinding = {
 	url: string;
 	file: File;
 	type: "image" | "video";
+	/**
+	 * Source-media seconds at matte t=0 (clip trimStart when the matte was baked).
+	 * Seek matte at `sourceTimeSec - matteOriginSec`.
+	 */
+	matteOriginSec?: number;
 };
 
 export type ResolvedSmartMatteFrame = {

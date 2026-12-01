@@ -16,6 +16,32 @@ type PackRegistryState = {
 	getPack: (packId: string) => LoadedVfxPack | undefined;
 };
 
+type HydrateMod = {
+	ensureHydratedPack: (packId: string) => Promise<LoadedVfxPack | null>;
+	setPinnedPackIds: (ids: Iterable<string>) => void;
+};
+
+let hydrateMod: HydrateMod | null = null;
+const hydrateRequested = new Set<string>();
+
+function requestHydrate(packId: string) {
+	if (!packId || hydrateRequested.has(packId)) return;
+	hydrateRequested.add(packId);
+	const run = (mod: HydrateMod) => {
+		void mod.ensureHydratedPack(packId).finally(() => {
+			hydrateRequested.delete(packId);
+		});
+	};
+	if (hydrateMod) {
+		run(hydrateMod);
+		return;
+	}
+	void import("@/vfxpack/pack-hydrate").then((mod) => {
+		hydrateMod = mod;
+		run(mod);
+	});
+}
+
 export const usePackRegistry = create<PackRegistryState>((set, get) => ({
 	packs: [],
 	activeOverlayIds: [],
@@ -47,6 +73,9 @@ export const usePackRegistry = create<PackRegistryState>((set, get) => ({
 		void import("@/vfxpack/persisted-user-packs").then((mod) =>
 			mod.removePersistedUserVfxPack({ packId }),
 		);
+		void import("@/vfxpack/catalog-store").then((mod) => {
+			mod.usePackCatalogStore.getState().removeEntry(packId);
+		});
 		set((state) => ({
 			packs: state.packs.filter((p) => p.id !== packId && p.id !== embeddedId),
 			activeOverlayIds: state.activeOverlayIds.filter(
@@ -68,7 +97,12 @@ export const usePackRegistry = create<PackRegistryState>((set, get) => ({
 			return state;
 		});
 	},
-	getPack: (packId) => get().packs.find((p) => p.id === packId),
+	getPack: (packId) => {
+		const hit = get().packs.find((p) => p.id === packId);
+		if (hit) return hit;
+		requestHydrate(packId);
+		return undefined;
+	},
 }));
 
 /** Non-React access for the compositor render loop. */
@@ -78,6 +112,29 @@ export function getPackRegistrySnapshot(): Pick<
 > {
 	const { packs, activeOverlayIds } = usePackRegistry.getState();
 	return { packs, activeOverlayIds };
+}
+
+/**
+ * Resolve a pack by id. Misses trigger async hydrate (catalog → OPFS/URL).
+ * Prefer this over `getPackRegistrySnapshot().packs.find(...)`.
+ */
+export function lookupPack(
+	packId: string | null | undefined,
+): LoadedVfxPack | undefined {
+	if (!packId) return undefined;
+	return usePackRegistry.getState().getPack(packId);
+}
+
+/** Pin in-use packs so LRU hydrate eviction skips them. */
+export function pinHydratedPackIds(ids: Iterable<string>) {
+	if (hydrateMod) {
+		hydrateMod.setPinnedPackIds(ids);
+		return;
+	}
+	void import("@/vfxpack/pack-hydrate").then((mod) => {
+		hydrateMod = mod;
+		mod.setPinnedPackIds(ids);
+	});
 }
 
 export function subscribePackRegistry(listener: () => void): () => void {

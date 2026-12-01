@@ -34,7 +34,7 @@ import type {
 } from "../nodes/visual-node";
 import { mediaTime, mediaTimeToSeconds } from "@/wasm";
 import { resolveAppliedStickerPose } from "@/vfxpack/sticker-motion";
-import { getPackRegistrySnapshot } from "@/vfxpack/pack-registry";
+import { getPackRegistrySnapshot, lookupPack } from "@/vfxpack/pack-registry";
 import type {
 	FrameDescriptor,
 	FrameItemDescriptor,
@@ -388,7 +388,7 @@ async function collectVisualSourceNode({
 				time: mediaTime({ ticks: node.params.duration }),
 			}),
 			motionForPack: (packId) => {
-				const pack = getPackRegistrySnapshot().packs.find((entry) => entry.id === packId);
+				const pack = lookupPack(packId);
 				return pack?.manifest.motion ?? null;
 			},
 		});
@@ -625,6 +625,21 @@ function collectTransitionSide({
 		width: side.sourceWidth,
 		height: side.sourceHeight,
 	});
+
+	let smartMatteTextureId: string | undefined;
+	if (side.smartMatteFrame && side.smartMatte) {
+		const matte = side.smartMatteFrame;
+		smartMatteTextureId = `${path}:smart-matte`;
+		textures.set(smartMatteTextureId, {
+			kind: "external",
+			id: smartMatteTextureId,
+			source: matte.source,
+			width: matte.width,
+			height: matte.height,
+			frameKey: matte.frameKey,
+		});
+	}
+
 	layers.push({
 		type: "layer",
 		textureId: sourceTextureId,
@@ -638,6 +653,12 @@ function collectTransitionSide({
 		blendMode: "normal",
 		effectPassGroups: [],
 		mask: null,
+		...(smartMatteTextureId
+			? {
+					smartMatteTextureId,
+					smartMatte: side.smartMatte,
+				}
+			: {}),
 		...(side.colorGrade ? { colorGrade: side.colorGrade } : {}),
 		...(side.colorCorrection
 			? { colorCorrection: side.colorCorrection }

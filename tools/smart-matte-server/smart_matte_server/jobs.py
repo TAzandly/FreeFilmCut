@@ -76,8 +76,17 @@ class JobStore:
         with self._lock:
             return self._jobs.get(job_id)
 
+    def _reclaim_stale_gpu_locked(self) -> None:
+        """Drop GPU lease if the holder is missing or already finished."""
+        if self._gpu_job_id is None:
+            return
+        held = self._jobs.get(self._gpu_job_id)
+        if held is None or held.status in (JobStatus.completed, JobStatus.failed):
+            self._gpu_job_id = None
+
     def try_acquire_gpu(self, job_id: str) -> bool:
         with self._lock:
+            self._reclaim_stale_gpu_locked()
             if self._gpu_job_id is not None:
                 return False
             if job_id not in self._jobs:
@@ -89,6 +98,13 @@ class JobStore:
         with self._lock:
             if self._gpu_job_id == job_id:
                 self._gpu_job_id = None
+
+    def active_gpu_job(self) -> JobRecord | None:
+        with self._lock:
+            self._reclaim_stale_gpu_locked()
+            if self._gpu_job_id is None:
+                return None
+            return self._jobs.get(self._gpu_job_id)
 
     def set_status(self, job_id: str, status: JobStatus) -> None:
         with self._lock:
@@ -129,11 +145,19 @@ def run_video_matte_job(
     job_id: str,
     input_path: Path,
     model: MatteModel,
+    *,
+    start_sec: float = 0.0,
+    duration_sec: float | None = None,
 ) -> None:
     try:
         meta = probe_video(input_path)
         store.set_status(job_id, JobStatus.running)
-        total = meta.frame_count if meta.frame_count > 0 else 0
+
+        # Prefer clip-window length when the editor sent trim bounds.
+        if duration_sec is not None and duration_sec > 0 and meta.fps > 0:
+            total = max(1, int(round(duration_sec * meta.fps)))
+        else:
+            total = meta.frame_count if meta.frame_count > 0 else 0
         if total > 0:
             with store._lock:
                 store._jobs[job_id].total = total
@@ -141,7 +165,15 @@ def run_video_matte_job(
         job = store.get(job_id)
         assert job and job.work_dir
         out_path = job.work_dir / "matte.mp4"
-        matte_iter = _matte_frame_stream(input_path, meta, model, store, job_id)
+        matte_iter = _matte_frame_stream(
+            input_path,
+            meta,
+            model,
+            store,
+            job_id,
+            start_sec=max(0.0, start_sec),
+            duration_sec=duration_sec if duration_sec and duration_sec > 0 else None,
+        )
         encode_gray_mp4(matte_iter, meta.width, meta.height, meta.fps, out_path)
 
         store.set_result_path(job_id, out_path)
@@ -165,10 +197,18 @@ def _matte_frame_stream(
     model: MatteModel,
     store: JobStore,
     job_id: str,
+    *,
+    start_sec: float = 0.0,
+    duration_sec: float | None = None,
 ):
     total = store.get(job_id).total if store.get(job_id) else 0
     count = 0
-    for rgb in iter_video_rgb_frames(input_path, meta):
+    for rgb in iter_video_rgb_frames(
+        input_path,
+        meta,
+        start_sec=start_sec,
+        duration_sec=duration_sec,
+    ):
         img = Image.fromarray(rgb, mode="RGB")
         gray = np.asarray(model.matte(img), dtype=np.uint8)
         count += 1
@@ -177,6 +217,8 @@ def _matte_frame_stream(
                 store._jobs[job_id].total = count
         store.update_progress(job_id, current=count)
         yield gray
+        if total > 0 and count >= total:
+            break
     if count == 0:
         raise RuntimeError("video has no decodable frames")
 

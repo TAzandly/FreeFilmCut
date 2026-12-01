@@ -2,7 +2,7 @@ import type { TimelineElement, TrackType } from "@/timeline";
 import { parseVfxPackIdFromEffectType } from "@/vfxpack/effect-id";
 import { normalizeVfxPackType } from "@/vfxpack/pack-placement";
 import type { PrimaryVfxPackType } from "@/vfxpack/types";
-import { getPackRegistrySnapshot } from "@/vfxpack/pack-registry";
+import { getPackRegistrySnapshot, lookupPack } from "@/vfxpack/pack-registry";
 
 export const TIMELINE_AUDIO_WAVEFORM_COLOR = "rgba(255, 255, 255, 0.7)";
 
@@ -58,7 +58,7 @@ export function vfxPackTimelineClassName({
 }: {
 	packId: string;
 }): string | null {
-	const pack = getPackRegistrySnapshot().packs.find((entry) => entry.id === packId);
+	const pack = lookupPack(packId);
 	if (!pack) return null;
 	return VFX_PACK_TIMELINE_CLASS[normalizeVfxPackType(pack.type)];
 }

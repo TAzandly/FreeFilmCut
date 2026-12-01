@@ -421,7 +421,14 @@ class StorageService {
 				mediaAssetsAdapter.get(id),
 				mediaMetadataAdapter.get(id),
 			]);
-			if (!file || !metadata || metadata.ephemeral) continue;
+			// smartMatte bakes stay with the project package (no re-key on export).
+			if (
+				!file ||
+				!metadata ||
+				(metadata.ephemeral && metadata.role !== "smartMatte")
+			) {
+				continue;
+			}
 			items.push({ metadata, file });
 		}
 

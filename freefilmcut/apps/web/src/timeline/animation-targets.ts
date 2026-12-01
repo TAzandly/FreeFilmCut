@@ -32,7 +32,7 @@ import {
 	isVfxPackEffectType,
 	parseVfxPackIdFromEffectType,
 } from "@/vfxpack/effect-id";
-import { getPackRegistrySnapshot } from "@/vfxpack/pack-registry";
+import { getPackRegistrySnapshot, lookupPack } from "@/vfxpack/pack-registry";
 import {
 	normalizeExposedParams,
 	exposedParamsToParamDefinitions,
@@ -157,7 +157,7 @@ function getVfxPackExposedParamDefinition({
 	if (!packId) {
 		return null;
 	}
-	const pack = getPackRegistrySnapshot().packs.find((p) => p.id === packId);
+	const pack = lookupPack(packId);
 	if (!pack) {
 		return null;
 	}

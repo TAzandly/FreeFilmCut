@@ -1,7 +1,7 @@
 import type { EffectElement, TimelineElement } from "@/timeline";
 import { parseVfxPackIdFromEffectType } from "@/vfxpack/effect-id";
 import { normalizeVfxPackType } from "@/vfxpack/pack-placement";
-import { getPackRegistrySnapshot } from "@/vfxpack/pack-registry";
+import { getPackRegistrySnapshot, lookupPack } from "@/vfxpack/pack-registry";
 import type { LoadedVfxPack } from "@/vfxpack/types";
 
 export function isStickerPackEffectElement(
@@ -10,7 +10,7 @@ export function isStickerPackEffectElement(
 	if (element.type !== "effect") return false;
 	const packId = parseVfxPackIdFromEffectType({ effectType: element.effectType });
 	if (!packId) return false;
-	const pack = getPackRegistrySnapshot().packs.find((entry) => entry.id === packId);
+	const pack = lookupPack(packId);
 	return pack != null && normalizeVfxPackType(pack.type) === "sticker";
 }
 
@@ -48,7 +48,7 @@ export function stickerPackSourceSizeForElement({
 }): { width: number; height: number } | null {
 	const packId = parseVfxPackIdFromEffectType({ effectType: element.effectType });
 	if (!packId) return null;
-	const pack = getPackRegistrySnapshot().packs.find((entry) => entry.id === packId);
+	const pack = lookupPack(packId);
 	if (!pack || normalizeVfxPackType(pack.type) !== "sticker") return null;
 	return stickerPackSourceSize({ pack });
 }

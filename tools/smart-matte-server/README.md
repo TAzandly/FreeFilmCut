@@ -17,15 +17,34 @@ pip install -r requirements.txt
 
 ## Model path
 
-Set `SMART_MATTE_MODEL` to the fp16 ONNX file, or rely on the default dev path:
+`ensure-server.mjs` looks for the fp16 ONNX in this order:
 
-`C:/Users/pc/.cursor/projects/d-GrokbotWork-FreeFilmCut/assets/birefnet-lite-512/onnx/model_fp16.onnx`
+1. `SMART_MATTE_MODEL` (if set and the file exists)
+2. `%LOCALAPPDATA%\FreeFilmCut\models\birefnet-lite-512\onnx\model_fp16.onnx`
+3. Dev fallback under Cursor project `assets/birefnet-lite-512/...`
+
+If none exist, it **downloads** BiRefNet_lite-512 automatically (with progress):
+
+1. `https://hf-mirror.com/studioludens/birefnet-lite-512/resolve/main/onnx/model_fp16.onnx`
+2. Fallback: `https://huggingface.co/studioludens/birefnet-lite-512/resolve/main/onnx/model_fp16.onnx`
+
+Override URL with `SMART_MATTE_MODEL_URL`. Weights are **not** committed to git (~94MB).
 
 ```powershell
 $env:SMART_MATTE_MODEL = "C:\path\to\model_fp16.onnx"
 ```
 
-## Run
+## Run (automatic)
+
+**Preferred:** `start-filmcut.bat` calls `ensure-server.mjs`, which starts the server on `127.0.0.1:39201` if it is not already healthy. Opening the Keying → Smart Matte panel also hits `POST /api/smart-matte/ensure` once when health is down.
+
+Manual ensure:
+
+```bash
+bun tools/smart-matte-server/ensure-server.mjs
+```
+
+## Run (manual)
 
 From `tools/smart-matte-server` (package on `PYTHONPATH`):
 

@@ -15,9 +15,10 @@ function matteSettings(
 		status: "ready",
 		progress: 100,
 		error: null,
+		matteOriginSec: 0,
 		outline: {
 			enabled: false,
-			style: "solid",
+			style: "soft",
 			color: DEFAULT_SMART_MATTE_OUTLINE_COLOR,
 			size: 25,
 			opacity: 100,
@@ -28,13 +29,13 @@ function matteSettings(
 }
 
 describe("readSmartMatteFromParams", () => {
-	test("defaults to disabled idle with solid outline off", () => {
+	test("defaults to disabled idle with soft outline off", () => {
 		const s = readSmartMatteFromParams({ params: {} });
 		expect(s.enabled).toBe(false);
 		expect(s.status).toBe("idle");
 		expect(s.matteAssetId).toBeNull();
 		expect(s.outline.enabled).toBe(false);
-		expect(s.outline.style).toBe("solid");
+		expect(s.outline.style).toBe("soft");
 		expect(s.outline.color).toBe(DEFAULT_SMART_MATTE_OUTLINE_COLOR);
 	});
 
@@ -57,6 +58,19 @@ describe("readSmartMatteFromParams", () => {
 		expect(s.outline.style).toBe("dashed");
 		expect(s.outline.size).toBe(40);
 		expect(s.outline.distance).toBe(55);
+	});
+
+	test("maps legacy solid to soft and accepts hard", () => {
+		expect(
+			readSmartMatteFromParams({
+				params: { "smartMatte.outline.style": "solid" },
+			}).outline.style,
+		).toBe("soft");
+		expect(
+			readSmartMatteFromParams({
+				params: { "smartMatte.outline.style": "hard" },
+			}).outline.style,
+		).toBe("hard");
 	});
 });
 

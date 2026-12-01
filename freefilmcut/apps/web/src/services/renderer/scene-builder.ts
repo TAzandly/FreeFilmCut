@@ -77,10 +77,18 @@ function buildSmartMatteParam({
 		return {};
 	}
 	const asset = mediaMap.get(smartMatte.matteAssetId ?? "");
-	if (!asset?.file || !asset?.url) {
+	if (!asset) {
 		return {};
 	}
 	if (asset.type !== "image" && asset.type !== "video") {
+		return {};
+	}
+	// Prefer existing blob URL; create one from file when needed. Export reuses the
+	// baked asset — no second GPU matte pass.
+	if (!asset.url && asset.file) {
+		asset.url = URL.createObjectURL(asset.file);
+	}
+	if (!asset.url || !asset.file) {
 		return {};
 	}
 	return {
@@ -90,6 +98,9 @@ function buildSmartMatteParam({
 			url: asset.url,
 			file: asset.file,
 			type: asset.type,
+			...(asset.type === "video"
+				? { matteOriginSec: smartMatte.matteOriginSec }
+				: {}),
 		},
 	};
 }
@@ -273,6 +284,15 @@ function getElementNodeDeps({
 	if (element.type !== "video" && element.type !== "image") return deps;
 
 	deps.push(mediaMap.get(element.mediaId));
+	const smartMatte = readSmartMatteFromParams({ params: element.params });
+	deps.push(
+		smartMatte.enabled,
+		smartMatte.status,
+		smartMatte.matteAssetId,
+		smartMatte.matteAssetId
+			? mediaMap.get(smartMatte.matteAssetId)
+			: null,
+	);
 	const fill = readBackgroundFillFromParams({ params: element.params });
 	const fillActive = isBackgroundFillActive({ fill });
 	deps.push(fillActive, fill.mode);

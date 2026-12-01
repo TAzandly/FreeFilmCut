@@ -1,7 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { DraggableItem } from "@/components/editor/panels/assets/draggable-item";
+import {
+	LazyCatalogThumb,
+	VirtualResourceGrid,
+} from "@/components/editor/panels/assets/virtual-resource-grid";
 import { useEditor } from "@/editor/use-editor";
 import { DEFAULTS } from "@/timeline/defaults";
 import { buildTextElement } from "@/timeline/element-utils";
@@ -21,9 +25,9 @@ import {
 } from "@/vfxpack/flower-pack-catalog";
 import type { ParamValues } from "@/params";
 import { cn } from "@/utils/ui";
-import { usePackRegistry, normalizeVfxPackType } from "@/vfxpack";
-import type { LoadedVfxPack } from "@/vfxpack/types";
-import { packLibraryThumb } from "@/vfxpack/preview-assets";
+import { ensureHydratedPack } from "@/vfxpack";
+import type { PackCatalogEntry } from "@/vfxpack/catalog-types";
+import { useResourceCatalog } from "@/vfxpack/use-resource-catalog";
 import { toast } from "sonner";
 import {
 	buildTextTemplateApply,
@@ -350,64 +354,23 @@ function FlowerLibraryTab({
 	);
 }
 
-function TextTemplateThumb({ pack }: { pack: LoadedVfxPack }) {
-	const { poster, hover } = packLibraryThumb({ pack });
-	const imgRef = useRef<HTMLImageElement>(null);
-	const [hovering, setHovering] = useState(false);
-	const [playId, setPlayId] = useState(0);
-	useEffect(() => {
-		const img = imgRef.current;
-		if (!img) return;
-		if (hovering && hover) {
-			img.src = "";
-			img.src = hover;
-			return;
-		}
-		if (poster) img.src = poster;
-	}, [hovering, hover, poster, playId]);
-
-	if (!poster) {
-		return (
-			<div className="bg-accent flex size-full items-center justify-center rounded">
-				<span className="select-none px-1 text-center text-xs">{pack.displayName}</span>
-			</div>
-		);
-	}
-
-	return (
-		// eslint-disable-next-line @next/next/no-img-element
-		<img
-			ref={imgRef}
-			src={poster}
-			alt={pack.displayName}
-			className="size-full rounded object-cover"
-			draggable={false}
-			onMouseEnter={() => {
-				if (!hover) return;
-				setPlayId((v) => v + 1);
-				setHovering(true);
-			}}
-			onMouseLeave={() => setHovering(false)}
-		/>
-	);
-}
-
 function TextTemplateTab() {
 	const editor = useEditor();
-	const packs = usePackRegistry((state) => state.packs);
-	const templates = packs.filter(
-		(pack) => normalizeVfxPackType(pack.type) === "text-template",
-	);
+	const { items, hasMore, loadMore } = useResourceCatalog({
+		types: "text-template",
+	});
 
-	const addFromPack = ({
+	const addFromEntry = async ({
 		currentTime,
-		pack,
+		entry,
 	}: {
 		currentTime: MediaTime;
-		pack: LoadedVfxPack;
+		entry: PackCatalogEntry;
 	}) => {
 		const activeScene = editor.scenes.getActiveScene();
 		if (!activeScene) return;
+		const pack = await ensureHydratedPack(entry.id);
+		if (!pack) return;
 
 		const applied = buildTextTemplateApply(pack);
 		const params = {
@@ -428,7 +391,7 @@ function TextTemplateTab() {
 				textStickers: applied.textStickers,
 				textTemplateMediaPlayers: applied.textTemplateMediaPlayers,
 				textFxStack: applied.textFxStack,
-				textAnims: applied.textAnims,
+				...(applied.textAnims ? { textAnims: applied.textAnims } : {}),
 			},
 			startTime: currentTime,
 		});
@@ -443,53 +406,61 @@ function TextTemplateTab() {
 		});
 	};
 
+	const renderItem = useCallback(
+		(entry: PackCatalogEntry) => (
+			<DraggableItem
+				name={entry.displayName}
+				preview={<LazyCatalogThumb entry={entry} />}
+				dragData={{
+					id: `text-template-${entry.id}`,
+					type: DEFAULTS.text.element.type,
+					name: entry.displayName,
+					content: entry.displayName,
+					textTemplatePackId: entry.id,
+				}}
+				aspectRatio={1}
+				onAddToTimeline={({ currentTime }) => {
+					void addFromEntry({ currentTime, entry });
+				}}
+				shouldShowLabel={true}
+				containerClassName="w-full"
+				isRounded
+				variant="card"
+			/>
+		),
+		[editor],
+	);
+
 	return (
-		<div className="flex flex-col gap-3">
+		<div className="flex min-h-[240px] flex-col gap-3">
 			<div className="text-muted-foreground text-xs font-medium">
 				Text templates
-				<span className="ml-1 opacity-60">({templates.length})</span>
+				<span className="ml-1 opacity-60">
+					({items.length}
+					{hasMore ? "+" : ""})
+				</span>
 			</div>
-			{templates.length === 0 ? (
-				<div className="border-border bg-accent/30 flex min-h-[140px] flex-col items-center justify-center rounded-md border border-dashed px-4 py-8 text-center">
-					<p className="text-muted-foreground text-sm">No text templates yet</p>
-					<p className="text-muted-foreground mt-1 text-[11px] leading-relaxed opacity-80">
-						Export Pack type = Text template from the Asset Editor into
-						public/vfxpacks/text-templates/ and list it in index.json.
-					</p>
-				</div>
-			) : (
-				<div
-					className="grid gap-2"
-					style={{
-						gridTemplateColumns: "repeat(auto-fill, minmax(96px, 1fr))",
+			<div className="min-h-[200px] flex-1">
+				<VirtualResourceGrid
+					items={items}
+					hasMore={hasMore}
+					onLoadMore={() => {
+						void loadMore();
 					}}
-				>
-					{templates.map((pack) => (
-						<DraggableItem
-							key={pack.id}
-							name={pack.displayName}
-							preview={<TextTemplateThumb pack={pack} />}
-							dragData={{
-								id: `text-template-${pack.id}`,
-								type: DEFAULTS.text.element.type,
-								name: pack.displayName,
-								content:
-									pack.manifest.textTemplate?.text?.content ||
-									pack.displayName,
-								textTemplatePackId: pack.id,
-							}}
-							aspectRatio={1}
-							onAddToTimeline={({ currentTime }) =>
-								addFromPack({ currentTime, pack })
-							}
-							shouldShowLabel={true}
-							containerClassName="w-full"
-							isRounded
-							variant="card"
-						/>
-					))}
-				</div>
-			)}
+					renderItem={renderItem}
+					empty={
+						<div className="border-border bg-accent/30 flex min-h-[140px] flex-col items-center justify-center rounded-md border border-dashed px-4 py-8 text-center">
+							<p className="text-muted-foreground text-sm">
+								No text templates yet
+							</p>
+							<p className="text-muted-foreground mt-1 text-[11px] leading-relaxed opacity-80">
+								Export Pack type = Text template from the Asset Editor into
+								public/vfxpacks/text-templates/ and list it in index.json.
+							</p>
+						</div>
+					}
+				/>
+			</div>
 		</div>
 	);
 }
