@@ -157,6 +157,10 @@ function getFallbackTexture(): THREE.Texture {
 }
 
 function gammaPrelude(): string {
+	// Match editor CustomEffectRuntime.gammaPrelude:
+	// WebGL2 / Three already `#define texture2D texture` — `#undef` before
+	// rebinding, and call `texture` inside the helper so the body is not
+	// rewritten into a recursive macro (breaks CameraMovement etc.).
 	return /* glsl */ `
 		vec3 fccLinearToSRGB( vec3 c ) {
 			return mix( c * 12.92, pow( max( c, vec3( 0.0 ) ), vec3( 0.4166666666666667 ) ) * 1.055 - 0.055, step( vec3( 0.0031308 ), c ) );
@@ -165,9 +169,10 @@ function gammaPrelude(): string {
 			return mix( c / 12.92, pow( ( c + 0.055 ) / 1.055, vec3( 2.4 ) ), step( vec3( 0.04045 ), c ) );
 		}
 		vec4 fccGammaTex( sampler2D s, vec2 uv ) {
-			vec4 c = texture2D( s, uv );
+			vec4 c = texture( s, uv );
 			return vec4( fccLinearToSRGB( c.rgb ), c.a );
 		}
+		#undef texture2D
 		#define texture2D fccGammaTex
 		#define main fccUserMain
 	`;

@@ -251,6 +251,8 @@ export interface VfxSceneMaterial {
 		fragment?: string;
 		raw?: boolean;
 	};
+	/** THREE.GLSL3 (`"300 es"`) when shaders use `in`/`out`/`fragColor`. */
+	glslVersion?: string | null;
 	uniforms?: Record<string, unknown>;
 	defines?: Record<string, unknown>;
 	exposedUniforms?: Record<string, boolean>;

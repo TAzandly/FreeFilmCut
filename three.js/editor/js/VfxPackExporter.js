@@ -602,6 +602,10 @@ function serializeMaterial( material, textureRefs, shaderRefs ) {
 				fragmentShader: '(missing)'
 			};
 
+			// NLE rebuilds ShaderMaterial from pack text — without glslVersion,
+			// GLSL3 sources (`in`/`out`/`fragColor`) fail to compile on WebGL2.
+			if ( mat.glslVersion ) out.glslVersion = mat.glslVersion;
+
 			if ( mat.uniforms ) {
 
 				for ( const [ ukey, u ] of Object.entries( mat.uniforms ) ) {

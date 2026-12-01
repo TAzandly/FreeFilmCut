@@ -2879,6 +2879,26 @@ async function createGeometry(
 	return new THREE.BoxGeometry(1, 1, 1);
 }
 
+/** True when shader sources require `#version 300 es` / THREE.GLSL3. */
+function detectShaderMaterialGlsl3(
+	vertexShader: string,
+	fragmentShader: string,
+): boolean {
+	const src = `${vertexShader}\n${fragmentShader}`;
+	if (/#version\s+300\s+es/.test(src)) return true;
+	// CapCut / editor GLSL3 packs use `in`/`out` varyings and `out vec4 fragColor`.
+	if (/\bout\s+(?:highp\s+|mediump\s+|lowp\s+)?vec4\s+\w+/.test(fragmentShader)) {
+		return true;
+	}
+	if (/\bin\s+(?:highp\s+|mediump\s+|lowp\s+)?vec2\s+vUv\b/.test(src)) {
+		return true;
+	}
+	if (/\bout\s+(?:highp\s+|mediump\s+|lowp\s+)?vec2\s+vUv\b/.test(vertexShader)) {
+		return true;
+	}
+	return false;
+}
+
 async function createMaterial(
 	node: VfxSceneNode,
 	loadTexture: (rel: string) => Promise<THREE.Texture | null>,
@@ -3013,6 +3033,7 @@ async function createMaterial(
 			}
 			const Ctor = shaderPaths.raw ? THREE.RawShaderMaterial : THREE.ShaderMaterial;
 			const matBuilt = new Ctor({
+				name: matDef?.name || "",
 				uniforms,
 				vertexShader,
 				fragmentShader,
@@ -3023,6 +3044,18 @@ async function createMaterial(
 				depthWrite: matDef?.depthWrite ?? true,
 				depthTest: matDef?.depthTest ?? true,
 			});
+			// Editor project materials often use GLSL3 (`in`/`out`/`fragColor`).
+			// Older packs omit glslVersion — detect from source so NLE matches editor.
+			const exportedGlsl = matDef?.glslVersion;
+			const glslVersion =
+				exportedGlsl === THREE.GLSL3 || exportedGlsl === "300 es"
+					? THREE.GLSL3
+					: detectShaderMaterialGlsl3(vertexShader, fragmentShader)
+						? THREE.GLSL3
+						: null;
+			if (glslVersion) {
+				matBuilt.glslVersion = glslVersion;
+			}
 			if (!matBuilt.userData) matBuilt.userData = {};
 			matBuilt.userData.freecapcutGlobalScreen = true;
 			if (Object.keys(samplerFlipY).length > 0) {
