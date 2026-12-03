@@ -1,7 +1,7 @@
 import type { EditorCore } from "@/core";
 import { localSecToTimelineTicks } from "@/smart-cut/time";
 import type { TimelineElement, TimelineTrack } from "@/timeline";
-import { TICKS_PER_SECOND } from "@/wasm";
+import { roundMediaTime, TICKS_PER_SECOND } from "@/wasm";
 
 const RANGE_EPSILON_SEC = 1e-3;
 const TIMELINE_EPSILON_TICKS = 1;
@@ -13,13 +13,28 @@ export function planClipDeletes({
 	clipDurationSec: number;
 	ranges: Array<{ start: number; end: number }>;
 }): Array<{ localStart: number; localEnd: number }> {
-	return ranges
+	const clamped = ranges
 		.map((range) => ({
 			localStart: Math.max(0, range.start),
 			localEnd: Math.min(clipDurationSec, range.end),
 		}))
 		.filter((range) => range.localEnd - range.localStart > RANGE_EPSILON_SEC)
-		.sort((a, b) => b.localStart - a.localStart);
+		.sort((a, b) => a.localStart - b.localStart);
+
+	const merged: Array<{ localStart: number; localEnd: number }> = [];
+	for (const range of clamped) {
+		const last = merged[merged.length - 1];
+		if (
+			last &&
+			range.localStart <= last.localEnd + RANGE_EPSILON_SEC
+		) {
+			last.localEnd = Math.max(last.localEnd, range.localEnd);
+		} else {
+			merged.push({ ...range });
+		}
+	}
+
+	return merged.sort((a, b) => b.localStart - a.localStart);
 }
 
 function getElementMediaId(element: TimelineElement): string | undefined {
@@ -105,18 +120,24 @@ export function applySmartCutDeletes({
 	editor.command.isRippleEnabled = true;
 	try {
 		for (const { localStart, localEnd } of plan) {
-			const cutStartTicks = localSecToTimelineTicks({
-				localSec: localStart,
-				elementStartTime: anchorStartTime,
+			const cutStartTicks = roundMediaTime({
+				time: localSecToTimelineTicks({
+					localSec: localStart,
+					elementStartTime: anchorStartTime,
+				}),
 			});
-			const cutEndTicks = localSecToTimelineTicks({
-				localSec: localEnd,
-				elementStartTime: anchorStartTime,
+			const cutEndTicks = roundMediaTime({
+				time: localSecToTimelineTicks({
+					localSec: localEnd,
+					elementStartTime: anchorStartTime,
+				}),
 			});
 
 			const currentTrack = editor.timeline.getTrackById({ trackId });
 			if (!currentTrack) {
-				break;
+				throw new Error(
+					`Smart cut delete failed: track "${trackId}" not found after prior cuts`,
+				);
 			}
 
 			const element = findElementCoveringTimelineRange({
@@ -126,7 +147,9 @@ export function applySmartCutDeletes({
 				cutEndTicks,
 			});
 			if (!element) {
-				break;
+				throw new Error(
+					`Smart cut delete failed: no clip segment covers ${localStart.toFixed(3)}s–${localEnd.toFixed(3)}s on track "${trackId}"`,
+				);
 			}
 
 			const isHead = localStart <= RANGE_EPSILON_SEC;
@@ -146,11 +169,14 @@ export function applySmartCutDeletes({
 					splitTime: cutStartTicks,
 				});
 				const rightId = rightPieces[0]?.elementId;
-				if (rightId) {
-					editor.timeline.deleteElements({
-						elements: [{ trackId, elementId: rightId }],
-					});
+				if (!rightId) {
+					throw new Error(
+						`Smart cut delete failed: tail split at ${localStart.toFixed(3)}s did not produce a right segment`,
+					);
 				}
+				editor.timeline.deleteElements({
+					elements: [{ trackId, elementId: rightId }],
+				});
 			} else {
 				editor.timeline.splitElements({
 					elements: [{ trackId, elementId: element.id }],
@@ -161,11 +187,14 @@ export function applySmartCutDeletes({
 					splitTime: cutStartTicks,
 				});
 				const middleId = middlePieces[0]?.elementId;
-				if (middleId) {
-					editor.timeline.deleteElements({
-						elements: [{ trackId, elementId: middleId }],
-					});
+				if (!middleId) {
+					throw new Error(
+						`Smart cut delete failed: middle cut ${localStart.toFixed(3)}s–${localEnd.toFixed(3)}s did not produce a segment to delete`,
+					);
 				}
+				editor.timeline.deleteElements({
+					elements: [{ trackId, elementId: middleId }],
+				});
 			}
 		}
 	} finally {

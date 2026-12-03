@@ -20,4 +20,20 @@ describe("planClipDeletes", () => {
 		});
 		expect(plan).toEqual([]);
 	});
+
+	test("merges overlapping and touching ranges before back-to-front order", () => {
+		const plan = planClipDeletes({
+			clipDurationSec: 10,
+			ranges: [
+				{ start: 1, end: 3 },
+				{ start: 2.5, end: 4 },
+				{ start: 4, end: 5 },
+				{ start: 8, end: 9 },
+			],
+		});
+		expect(plan).toEqual([
+			{ localStart: 8, localEnd: 9 },
+			{ localStart: 1, localEnd: 5 },
+		]);
+	});
 });
