@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { detectPauses } from "@/smart-cut/detect-pauses";
 import { detectFillers } from "@/smart-cut/detect-fillers";
+import { detectRepeats } from "@/smart-cut/detect-repeats";
 import type { SmartCutWord } from "@/smart-cut/types";
 
 const words: SmartCutWord[] = [
@@ -29,5 +30,21 @@ describe("detectFillers", () => {
 			isFiller: true,
 			suggested: true,
 		});
+	});
+});
+
+describe("detectRepeats", () => {
+	test("marks earlier duplicate phrase as repeat", () => {
+		const repeatWords: SmartCutWord[] = [
+			{ id: "a", text: "今天", start: 0, end: 0.2 },
+			{ id: "b", text: "去", start: 0.2, end: 0.35 },
+			{ id: "c", text: "今天", start: 0.8, end: 1.0 },
+			{ id: "d", text: "去", start: 1.0, end: 1.15 },
+			{ id: "e", text: "公园", start: 1.15, end: 1.4 },
+		];
+		const repeats = detectRepeats({ words: repeatWords, minWords: 2 });
+		expect(repeats.length).toBeGreaterThan(0);
+		expect(repeats[0]?.start).toBe(0);
+		expect(repeats[0]?.end).toBe(0.35);
 	});
 });
