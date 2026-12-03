@@ -15,10 +15,21 @@ import {
 	EffectsView,
 	TransitionsVfxView,
 } from "@/effects/components/assets-view";
+import { SmartCutPanel } from "@/smart-cut/components/smart-cut-panel";
+import { useSmartCutStore } from "@/smart-cut/store";
 
 // fcc-tl-flower-65: memo so EditorLayout parent churn cannot rebuild TabBar/icons
 export const AssetsPanel = memo(function AssetsPanel() {
+	const smartCutOpen = useSmartCutStore((s) => s.isOpen);
 	const { activeTab } = useAssetsPanelStore();
+
+	if (smartCutOpen) {
+		return (
+			<div className="panel bg-background flex h-full rounded-sm border overflow-hidden">
+				<SmartCutPanel />
+			</div>
+		);
+	}
 
 	const viewMap: Record<Tab, React.ReactNode> = {
 		media: <MediaView />,
