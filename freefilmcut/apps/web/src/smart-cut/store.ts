@@ -21,6 +21,7 @@ type SmartCutState = {
 	setStatus: (status: SmartCutState["status"], error?: string | null) => void;
 	setSelectedIds: (ids: Set<string>) => void;
 	setSearchQuery: (q: string) => void;
+	updateTargetElementId: (elementId: string) => void;
 };
 
 export const useSmartCutStore = create<SmartCutState>((set) => ({
@@ -59,4 +60,10 @@ export const useSmartCutStore = create<SmartCutState>((set) => ({
 	setStatus: (status, error = null) => set({ status, error }),
 	setSelectedIds: (selectedIds) => set({ selectedIds: new Set(selectedIds) }),
 	setSearchQuery: (searchQuery) => set({ searchQuery }),
+	updateTargetElementId: (elementId) =>
+		set((state) =>
+			state.target
+				? { target: { ...state.target, elementId } }
+				: state,
+		),
 }));

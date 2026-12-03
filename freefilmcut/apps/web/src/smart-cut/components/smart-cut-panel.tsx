@@ -13,6 +13,7 @@ import {
 	getCachedAnalysis,
 	setCachedAnalysis,
 } from "@/smart-cut/analyze";
+import { TranscriptView } from "@/smart-cut/components/transcript-view";
 import { useSmartCutStore } from "@/smart-cut/store";
 import type { TranscriptionProgress } from "@/transcription/types";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -70,11 +71,7 @@ function TranscriptBody({
 	}
 
 	if (status === "ready" && tokens.length > 0) {
-		return (
-			<div className="text-muted-foreground px-2 py-8 text-center text-sm">
-				文稿视图将在后续步骤接入。
-			</div>
-		);
+		return <TranscriptView />;
 	}
 
 	return (
@@ -187,7 +184,7 @@ export function SmartCutPanel() {
 				</Button>
 			}
 		>
-			<div className="flex flex-col gap-2 pb-4">
+			<div className="flex min-h-0 flex-1 flex-col gap-2 pb-4">
 				<Input
 					size="sm"
 					variant="default"

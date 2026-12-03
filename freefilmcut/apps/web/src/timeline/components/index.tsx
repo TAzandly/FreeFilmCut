@@ -87,6 +87,7 @@ import { DragLine } from "./drag-line";
 import { invokeAction } from "@/actions";
 import { resolveTimelineElementIntersections } from "./selection-hit-testing";
 import { cn } from "@/utils/ui";
+import { SmartCutTimelineSelectionHighlight } from "@/smart-cut/components/timeline-selection-highlight";
 
 const TRACKS_CONTAINER_MAX_HEIGHT = 800;
 const FALLBACK_CONTAINER_WIDTH = 1000;
@@ -570,22 +571,28 @@ export const Timeline = memo(function Timeline() {
 								}}
 							>
 								{tracks.length > 0 && (
-									<TimelineTrackRows
-										mainTrackId={mainTrackId}
-										zoomLevel={zoomLevel}
-										dragView={dragView}
-										onResizeStart={handleResizeStart}
-										onElementMouseDown={handleElementMouseDown}
-										onElementClick={handleElementClick}
-										onTrackMouseDown={(event) => {
-											handleSelectionMouseDown(event);
-											handleTracksMouseDown(event);
-										}}
-										onTrackMouseUp={handleTracksClick}
-										shouldIgnoreClick={shouldIgnoreClick}
-										isDragOver={isDragOver}
-										dropTarget={dropTarget}
-									/>
+									<>
+										<TimelineTrackRows
+											mainTrackId={mainTrackId}
+											zoomLevel={zoomLevel}
+											dragView={dragView}
+											onResizeStart={handleResizeStart}
+											onElementMouseDown={handleElementMouseDown}
+											onElementClick={handleElementClick}
+											onTrackMouseDown={(event) => {
+												handleSelectionMouseDown(event);
+												handleTracksMouseDown(event);
+											}}
+											onTrackMouseUp={handleTracksClick}
+											shouldIgnoreClick={shouldIgnoreClick}
+											isDragOver={isDragOver}
+											dropTarget={dropTarget}
+										/>
+										<SmartCutTimelineSelectionHighlight
+											zoomLevel={zoomLevel}
+											tracksScrollRef={tracksScrollRef}
+										/>
+									</>
 								)}
 							</div>
 							<TimelineGutter
