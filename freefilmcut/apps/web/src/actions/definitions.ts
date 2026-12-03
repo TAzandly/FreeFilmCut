@@ -106,6 +106,10 @@ export const ACTIONS = {
 		description: "Freeze last frame as 3s still after clip",
 		category: "editing",
 	},
+	"toggle-smart-cut": {
+		description: "Smart talking-head cut",
+		category: "editing",
+	},
 	"toggle-reverse": {
 		description: "Toggle reverse playback on selected video",
 		category: "editing",

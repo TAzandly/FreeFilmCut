@@ -20,6 +20,8 @@ import { getElementsAtTime, hasMediaId } from "@/timeline";
 import { cancelInteraction } from "@/editor/cancel-interaction";
 import { invokeAction } from "@/actions";
 import { canToggleSourceAudio } from "@/timeline/audio-separation";
+import { hasNonDefaultRetime } from "@/smart-cut/extract-clip-audio";
+import { useSmartCutStore } from "@/smart-cut/store";
 import {
 	activateScope,
 	clearActiveScope,
@@ -469,6 +471,41 @@ export function useEditorActions() {
 			const selected = selectedElements[0];
 			if (!selected) return;
 			void editor.timeline.freezeFrame(selected);
+		},
+		undefined,
+	);
+
+	useActionHandler(
+		"toggle-smart-cut",
+		() => {
+			const smartCut = useSmartCutStore.getState();
+			if (smartCut.isOpen) {
+				smartCut.close();
+				return;
+			}
+
+			if (selectedElements.length !== 1) return;
+
+			const selected = selectedElements[0];
+			if (!selected) return;
+
+			const item = editor.timeline.getElementsWithTracks({
+				elements: [selected],
+			})[0];
+			if (!item) return;
+
+			const { element } = item;
+			if (element.type !== "video" && element.type !== "audio") return;
+			if (hasNonDefaultRetime({ element })) return;
+			if (!hasMediaId(element)) return;
+
+			const trimKey = `${element.trimStart}:${element.trimEnd}:${element.duration}`;
+			smartCut.openFor({
+				trackId: selected.trackId,
+				elementId: element.id,
+				mediaId: element.mediaId,
+				trimKey,
+			});
 		},
 		undefined,
 	);

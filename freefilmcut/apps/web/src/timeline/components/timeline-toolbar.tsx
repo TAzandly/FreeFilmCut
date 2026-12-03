@@ -30,6 +30,8 @@ import {
 	canShowMirrorOrRotate,
 	canShowReverse,
 } from "@/timeline/clip-quick-actions";
+import { hasNonDefaultRetime } from "@/smart-cut/extract-clip-audio";
+import { useSmartCutStore } from "@/smart-cut/store";
 import { cn } from "@/utils/ui";
 import { useTimelineStore } from "@/timeline/timeline-store";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -51,6 +53,7 @@ import {
 	ReplayIcon,
 	RotateClockwiseIcon,
 	Unlink02Icon,
+	MagicWand05Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { OcRippleIcon } from "@/components/icons";
@@ -143,6 +146,24 @@ function ToolbarLeftSection() {
 		isSourceAudioSeparated({
 			element: selectedElement.element,
 		});
+	const smartCutOpen = useSmartCutStore((s) => s.isOpen);
+	const selectedClipForSmartCut =
+		selectedElement &&
+		(selectedElement.element.type === "video" ||
+			selectedElement.element.type === "audio")
+			? selectedElement.element
+			: null;
+	const smartCutBlockedByRetime =
+		!!selectedClipForSmartCut &&
+		hasNonDefaultRetime({ element: selectedClipForSmartCut });
+	const canOpenSmartCut =
+		!!selectedElement &&
+		!!selectedClipForSmartCut &&
+		hasMediaId(selectedElement.element) &&
+		!smartCutBlockedByRetime;
+	const smartCutTooltip = smartCutBlockedByRetime
+		? "变速片段暂不支持智能剪口播"
+		: "智能剪口播";
 
 	const handleAction = ({
 		action,
@@ -196,6 +217,16 @@ function ToolbarLeftSection() {
 					tooltip="Duplicate element"
 					onClick={({ event }) =>
 						handleAction({ action: "duplicate-selected", event })
+					}
+				/>
+
+				<ToolbarButton
+					icon={<HugeiconsIcon icon={MagicWand05Icon} />}
+					tooltip={smartCutTooltip}
+					disabled={!smartCutOpen && !canOpenSmartCut}
+					isActive={smartCutOpen}
+					onClick={({ event }) =>
+						handleAction({ action: "toggle-smart-cut", event })
 					}
 				/>
 
