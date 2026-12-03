@@ -4,7 +4,11 @@ import {
 	type AutomaticSpeechRecognitionPipeline,
 	type AutomaticSpeechRecognitionOutput,
 } from "@huggingface/transformers";
-import type { TranscriptionSegment } from "@/transcription/types";
+import type {
+	TranscriptionSegment,
+	TranscriptionWord,
+} from "@/transcription/types";
+import { extractWordsFromAsrChunks } from "./extract-words";
 import {
 	DEFAULT_CHUNK_LENGTH_SECONDS,
 	DEFAULT_STRIDE_SECONDS,
@@ -53,6 +57,39 @@ function extractSegments(
 	return segments;
 }
 
+const WORD_SEGMENT_GAP_SEC = 0.6;
+
+function segmentTextFromWords(words: TranscriptionWord[]): string {
+	return words.map((w) => w.text).join("");
+}
+
+function segmentFromWords(words: TranscriptionWord[]): TranscriptionSegment {
+	return {
+		text: segmentTextFromWords(words),
+		start: words[0]!.start,
+		end: words[words.length - 1]!.end,
+		words,
+	};
+}
+
+function buildSegmentsFromWords(words: TranscriptionWord[]): TranscriptionSegment[] {
+	if (words.length === 0) return [];
+	const segments: TranscriptionSegment[] = [];
+	let group: TranscriptionWord[] = [words[0]!];
+	for (let i = 1; i < words.length; i++) {
+		const prev = words[i - 1]!;
+		const curr = words[i]!;
+		if (curr.start - prev.end >= WORD_SEGMENT_GAP_SEC) {
+			segments.push(segmentFromWords(group));
+			group = [curr];
+		} else {
+			group.push(curr);
+		}
+	}
+	segments.push(segmentFromWords(group));
+	return segments;
+}
+
 // Persist Whisper weights in the browser Cache API so the first run downloads
 // once and later runs load from local cache (no re-download).
 env.allowLocalModels = false;
@@ -60,7 +97,12 @@ env.useBrowserCache = true;
 
 export type WorkerMessage =
 	| { type: "init"; modelId: string; remoteHosts?: string[] }
-	| { type: "transcribe"; audio: Float32Array; language: string }
+	| {
+			type: "transcribe";
+			audio: Float32Array;
+			language: string;
+			wordTimestamps?: boolean;
+	  }
 	| { type: "cancel" };
 
 const DEFAULT_REMOTE_HOSTS = [
@@ -89,6 +131,7 @@ export type WorkerResponse =
 			type: "transcribe-complete";
 			text: string;
 			segments: TranscriptionSegment[];
+			words?: TranscriptionWord[];
 			/** Resolved language code (after auto-detect when requested). */
 			language: string;
 	  }
@@ -115,6 +158,7 @@ self.onmessage = async (event: MessageEvent<WorkerMessage>) => {
 			await handleTranscribe({
 				audio: message.audio,
 				language: message.language,
+				wordTimestamps: message.wordTimestamps,
 			});
 			break;
 		case "cancel":
@@ -239,9 +283,11 @@ async function handleInit({
 async function handleTranscribe({
 	audio,
 	language,
+	wordTimestamps = false,
 }: {
 	audio: Float32Array;
 	language: string;
+	wordTimestamps?: boolean;
 }) {
 	if (!transcriber) {
 		self.postMessage({
@@ -281,7 +327,7 @@ async function handleTranscribe({
 				stride_length_s: DEFAULT_STRIDE_SECONDS,
 				language: resolvedLanguage,
 				task: "transcribe",
-				return_timestamps: true,
+				return_timestamps: wordTimestamps ? "word" : true,
 			});
 
 			if (cancelled) return;
@@ -292,12 +338,32 @@ async function handleTranscribe({
 
 			const audioDurationSec =
 				audio.length / DEFAULT_TRANSCRIPTION_SAMPLE_RATE;
-			const segments = extractSegments(result, audioDurationSec);
+
+			let segments: TranscriptionSegment[];
+			let words: TranscriptionWord[] | undefined;
+			if (wordTimestamps) {
+				words = extractWordsFromAsrChunks({
+					chunks: result.chunks ?? [],
+					audioDurationSec,
+				});
+				segments = buildSegmentsFromWords(words);
+				if (segments.length === 0 && result.text?.trim()) {
+					segments.push({
+						text: result.text,
+						start: 0,
+						end: Math.max(audioDurationSec, 0.01),
+						words,
+					});
+				}
+			} else {
+				segments = extractSegments(result, audioDurationSec);
+			}
 
 			self.postMessage({
 				type: "transcribe-complete",
 				text: result.text,
 				segments,
+				...(words !== undefined ? { words } : {}),
 				language: resolvedLanguage,
 			} satisfies WorkerResponse);
 	} catch (error) {
