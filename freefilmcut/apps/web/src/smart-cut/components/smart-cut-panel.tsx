@@ -15,6 +15,7 @@ import {
 } from "@/smart-cut/analyze";
 import { TranscriptView } from "@/smart-cut/components/transcript-view";
 import { useSmartCutStore } from "@/smart-cut/store";
+import { transcriptionService } from "@/services/transcription/service";
 import type { TranscriptionProgress } from "@/transcription/types";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -158,6 +159,7 @@ export function SmartCutPanel() {
 
 		return () => {
 			runGenerationRef.current += 1;
+			transcriptionService.cancel();
 		};
 	}, [
 		editor,

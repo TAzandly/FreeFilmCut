@@ -93,5 +93,14 @@ export async function analyzeSelectedClip({
 		onProgress,
 	});
 
-	return buildTranscript({ words: result.words ?? [] });
+	const words =
+		result.words && result.words.length > 0
+			? result.words
+			: (result.segments ?? []).map((segment) => ({
+					text: segment.text,
+					start: segment.start,
+					end: segment.end,
+				}));
+
+	return buildTranscript({ words });
 }

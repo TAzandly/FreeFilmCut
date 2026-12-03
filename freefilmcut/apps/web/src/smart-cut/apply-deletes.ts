@@ -1,7 +1,47 @@
+import {
+	BatchCommand,
+	DeleteElementsCommand,
+	SplitElementsCommand,
+	type Command,
+} from "@/commands";
 import type { EditorCore } from "@/core";
 import { localSecToTimelineTicks } from "@/smart-cut/time";
+import { applyRippleAdjustments, computeRippleAdjustments } from "@/ripple";
 import type { TimelineElement, TimelineTrack } from "@/timeline";
 import { roundMediaTime, TICKS_PER_SECOND } from "@/wasm";
+
+/** Runs one timeline command with ripple, without adding a history entry. */
+function runSmartCutCommand({
+	editor,
+	command,
+}: {
+	editor: EditorCore;
+	command: Command;
+}): void {
+	const beforeTracks = editor.command.isRippleEnabled
+		? (editor.scenes.getActiveSceneOrNull()?.tracks ?? null)
+		: null;
+	command.execute();
+	if (!editor.command.isRippleEnabled || !beforeTracks) {
+		return;
+	}
+	const afterTracks = editor.scenes.getActiveSceneOrNull()?.tracks;
+	if (!afterTracks) {
+		return;
+	}
+	const adjustments = computeRippleAdjustments({
+		beforeTracks,
+		afterTracks,
+	});
+	if (adjustments.length === 0) {
+		return;
+	}
+	const tracksWithRipple = applyRippleAdjustments({
+		tracks: afterTracks,
+		adjustments,
+	});
+	editor.timeline.updateTracks(tracksWithRipple);
+}
 
 const RANGE_EPSILON_SEC = 1e-3;
 const TIMELINE_EPSILON_TICKS = 1;
@@ -118,6 +158,7 @@ export function applySmartCutDeletes({
 
 	const prevRipple = editor.command.isRippleEnabled;
 	editor.command.isRippleEnabled = true;
+	const appliedCommands: Command[] = [];
 	try {
 		for (const { localStart, localEnd } of plan) {
 			const cutStartTicks = roundMediaTime({
@@ -156,47 +197,78 @@ export function applySmartCutDeletes({
 			const isTail = localEnd >= clipDurationSec - RANGE_EPSILON_SEC;
 
 			if (isHead) {
-				editor.timeline.splitElements({
+				const splitCommand = new SplitElementsCommand({
 					elements: [{ trackId, elementId: element.id }],
 					splitTime: cutEndTicks,
 				});
-				editor.timeline.deleteElements({
+				runSmartCutCommand({ editor, command: splitCommand });
+				appliedCommands.push(splitCommand);
+
+				const deleteCommand = new DeleteElementsCommand({
 					elements: [{ trackId, elementId: element.id }],
 				});
+				runSmartCutCommand({ editor, command: deleteCommand });
+				appliedCommands.push(deleteCommand);
 			} else if (isTail) {
-				const rightPieces = editor.timeline.splitElements({
+				const splitCommand = new SplitElementsCommand({
 					elements: [{ trackId, elementId: element.id }],
 					splitTime: cutStartTicks,
 				});
-				const rightId = rightPieces[0]?.elementId;
+				runSmartCutCommand({ editor, command: splitCommand });
+				appliedCommands.push(splitCommand);
+
+				const rightId = splitCommand.getRightSideElements()[0]?.elementId;
 				if (!rightId) {
 					throw new Error(
 						`Smart cut delete failed: tail split at ${localStart.toFixed(3)}s did not produce a right segment`,
 					);
 				}
-				editor.timeline.deleteElements({
+				const deleteCommand = new DeleteElementsCommand({
 					elements: [{ trackId, elementId: rightId }],
 				});
+				runSmartCutCommand({ editor, command: deleteCommand });
+				appliedCommands.push(deleteCommand);
 			} else {
-				editor.timeline.splitElements({
+				const endSplitCommand = new SplitElementsCommand({
 					elements: [{ trackId, elementId: element.id }],
 					splitTime: cutEndTicks,
 				});
-				const middlePieces = editor.timeline.splitElements({
+				runSmartCutCommand({ editor, command: endSplitCommand });
+				appliedCommands.push(endSplitCommand);
+
+				const startSplitCommand = new SplitElementsCommand({
 					elements: [{ trackId, elementId: element.id }],
 					splitTime: cutStartTicks,
 				});
-				const middleId = middlePieces[0]?.elementId;
+				runSmartCutCommand({ editor, command: startSplitCommand });
+				appliedCommands.push(startSplitCommand);
+
+				const middleId = startSplitCommand.getRightSideElements()[0]?.elementId;
 				if (!middleId) {
 					throw new Error(
 						`Smart cut delete failed: middle cut ${localStart.toFixed(3)}s–${localEnd.toFixed(3)}s did not produce a segment to delete`,
 					);
 				}
-				editor.timeline.deleteElements({
+				const deleteCommand = new DeleteElementsCommand({
 					elements: [{ trackId, elementId: middleId }],
 				});
+				runSmartCutCommand({ editor, command: deleteCommand });
+				appliedCommands.push(deleteCommand);
 			}
 		}
+
+		if (appliedCommands.length > 0) {
+			const batch =
+				appliedCommands.length === 1
+					? appliedCommands[0]!
+					: new BatchCommand(appliedCommands);
+			editor.command.push({ command: batch });
+		}
+	} catch (error) {
+		for (const command of [...appliedCommands].reverse()) {
+			command.undo();
+		}
+		throw error;
 	} finally {
 		editor.command.isRippleEnabled = prevRipple;
 	}
