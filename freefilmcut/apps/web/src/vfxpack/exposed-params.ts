@@ -190,16 +190,23 @@ export function exposedParamsToParamDefinitions({
 						: p.type === "text"
 							? "text"
 							: "number";
-			return {
-				key: p.id,
-				label: p.label || p.id,
-				type,
-				default: p.default as never,
-				min: p.min,
-				max: p.max,
-				step: p.step ?? (p.type === "int" ? 1 : p.type === "text" ? undefined : 0.01),
-				keyframable: p.type !== "text",
-			} as ParamDefinition;
+				return {
+					key: p.id,
+					label: p.label || p.id,
+					type,
+					default: p.default as never,
+					// NumberParamDefinition.min is required; packs often omit range.
+					min:
+						typeof p.min === "number" && Number.isFinite(p.min)
+							? p.min
+							: Number.NEGATIVE_INFINITY,
+					max:
+						typeof p.max === "number" && Number.isFinite(p.max)
+							? p.max
+							: undefined,
+					step: p.step ?? (p.type === "int" ? 1 : p.type === "text" ? undefined : 0.01),
+					keyframable: p.type !== "text",
+				} as ParamDefinition;
 		});
 }
 

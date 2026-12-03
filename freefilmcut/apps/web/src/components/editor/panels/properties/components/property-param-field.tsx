@@ -261,12 +261,18 @@ function SliderParamField({
 	onPreview: (value: number) => void;
 	onCommit: () => void;
 }) {
-	const { min, max, step, displayMultiplier = 1 } = param;
+	const { step, displayMultiplier = 1 } = param;
+	// Exposed VFX params often omit min/max; Math.max(undefined, n) is NaN.
+	const min = Number.isFinite(param.min) ? param.min : 0;
 	const fractionDigits = getFractionDigitsForStep({ step });
-	const ceiling = max ?? Math.max(min, 100);
+	const ceiling =
+		param.max !== undefined && Number.isFinite(param.max)
+			? param.max
+			: Math.max(min, 100);
+	const safeValue = Number.isFinite(value) ? value : param.default;
 	const committedDisplay = Math.min(
 		ceiling,
-		Math.max(min, value * displayMultiplier),
+		Math.max(min, safeValue * displayMultiplier),
 	);
 	const [liveDisplay, setLiveDisplay] = useState<number | null>(null);
 	const displayValue = liveDisplay ?? committedDisplay;
@@ -315,13 +321,20 @@ function NumberParamField({
 	onPreview: (value: number) => void;
 	onCommit: () => void;
 }) {
-	const { min, max, step, displayMultiplier = 1 } = param;
-	const displayValue = value * displayMultiplier;
-	const clampDisplayValue = (nextDisplayValue: number) =>
-		Math.max(
-			min,
-			max !== undefined ? Math.min(max, nextDisplayValue) : nextDisplayValue,
-		);
+	const { step, displayMultiplier = 1 } = param;
+	// Exposed VFX params often omit min/max; Math.max(undefined, n) is NaN.
+	const min = Number.isFinite(param.min) ? param.min : Number.NEGATIVE_INFINITY;
+	const max =
+		param.max !== undefined && Number.isFinite(param.max)
+			? param.max
+			: undefined;
+	const safeValue = Number.isFinite(value) ? value : param.default;
+	const displayValue = safeValue * displayMultiplier;
+	const clampDisplayValue = (nextDisplayValue: number) => {
+		let next = Math.max(min, nextDisplayValue);
+		if (max !== undefined) next = Math.min(max, next);
+		return next;
+	};
 
 	const previewFromDisplay = (displayVal: number) => {
 		const clamped = clampDisplayValue(
@@ -357,7 +370,7 @@ function NumberParamField({
 			value={draft.displayValue}
 			suffix={param.unit === "dB" ? "dB" : undefined}
 			dragSensitivity="slow"
-			isDefault={value === param.default}
+			isDefault={safeValue === param.default}
 			onFocus={draft.onFocus}
 			onChange={draft.onChange}
 			onBlur={draft.onBlur}

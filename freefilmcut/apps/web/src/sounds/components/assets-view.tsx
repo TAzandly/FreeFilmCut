@@ -35,6 +35,25 @@ import {
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 
+/** Ignore play()/pause() races; only clear UI on real failures. */
+function playPreviewAudio({
+	audio,
+	onFatal,
+}: {
+	audio: HTMLAudioElement;
+	onFatal: () => void;
+}) {
+	void audio.play().catch((error: unknown) => {
+		const name =
+			error && typeof error === "object" && "name" in error
+				? String((error as { name?: string }).name)
+				: "";
+		if (name === "AbortError") return;
+		console.error("Failed to play sound preview:", error);
+		onFatal();
+	});
+}
+
 export function SoundsView() {
 	return (
 		<div className="flex h-full flex-col">
@@ -213,9 +232,9 @@ function SoundEffectsView() {
 			audio.addEventListener("error", () => {
 				setPlayingId(null);
 			});
-			audio.play().catch((error) => {
-				console.error("Failed to play sound preview:", error);
-				setPlayingId(null);
+			playPreviewAudio({
+				audio,
+				onFatal: () => setPlayingId(null),
 			});
 
 			setAudioElement(audio);
@@ -340,9 +359,9 @@ function SavedSoundsView() {
 			audio.addEventListener("error", () => {
 				setPlayingId(null);
 			});
-			audio.play().catch((error) => {
-				console.error("Failed to play sound preview:", error);
-				setPlayingId(null);
+			playPreviewAudio({
+				audio,
+				onFatal: () => setPlayingId(null),
 			});
 
 			setAudioElement(audio);
@@ -445,10 +464,8 @@ function SavedSoundsView() {
 							</Button>
 							<Button
 								variant="destructive"
-								onClick={async ({
-									stopPropagation,
-								}: React.MouseEvent<HTMLButtonElement>) => {
-									stopPropagation();
+								onClick={async (event) => {
+									event.stopPropagation();
 									await clearSavedSounds();
 									setShowClearDialog(false);
 								}}
@@ -493,17 +510,15 @@ function AudioItem({ sound, isPlaying, onPlay }: AudioItemProps) {
 		onPlay({ sound });
 	};
 
-	const handleSaveClick = ({
-		stopPropagation,
-	}: React.MouseEvent<HTMLButtonElement>) => {
-		stopPropagation();
+	const handleSaveClick = (event: React.MouseEvent<HTMLButtonElement>) => {
+		event.stopPropagation();
 		toggleSavedSound({ soundEffect: sound });
 	};
 
-	const handleAddToTimeline = async ({
-		stopPropagation,
-	}: React.MouseEvent<HTMLButtonElement>) => {
-		stopPropagation();
+	const handleAddToTimeline = async (
+		event: React.MouseEvent<HTMLButtonElement>,
+	) => {
+		event.stopPropagation();
 		await addSoundToTimeline({ sound });
 	};
 
