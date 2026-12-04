@@ -35,6 +35,13 @@ export interface VfxManifest {
 	textTemplate?: {
 		format?: string;
 		name?: string;
+		/** Multi-UIText slots (uuid + CapCut-style labels). */
+		textSlots?: Array<{
+			id: string;
+			label?: string;
+			content: string;
+			textAlign?: string;
+		}>;
 		text?: {
 			content?: string;
 			font?: string;

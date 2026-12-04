@@ -278,6 +278,7 @@ function getElementNodeDeps({
 			element.flowerTemplateId ?? null,
 			element.textTemplatePackId ?? null,
 			element.textFxStack ?? null,
+			element.textSlots ?? null,
 		);
 		return deps;
 	}

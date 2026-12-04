@@ -61,6 +61,53 @@ function findTextObject( editor ) {
 
 }
 
+/** All UIText nodes in the scene (primary / selected text first when present). */
+function collectAllTextObjects( editor ) {
+
+	const primary = findTextObject( editor );
+	const list = [];
+	const seen = new Set();
+	editor.scene.traverse( ( o ) => {
+
+		if ( seen.has( o.uuid ) ) return;
+		const u = o.userData && o.userData.fccUI;
+		if ( ! u || u.type !== 'text' ) return;
+		seen.add( o.uuid );
+		list.push( o );
+
+	} );
+	if ( primary && list.length > 1 ) {
+
+		const idx = list.indexOf( primary );
+		if ( idx > 0 ) {
+
+			list.splice( idx, 1 );
+			list.unshift( primary );
+
+		}
+
+	}
+	return list;
+
+}
+
+function buildTextSlotsFromObjects( textObjects ) {
+
+	return textObjects.map( ( object, i ) => {
+
+		const ui = object.userData.fccUI || {};
+		const slot = {
+			id: object.uuid || ( 'slot' + i ),
+			label: '第 ' + ( i + 1 ) + ' 段文本',
+			content: ui.text != null ? String( ui.text ) : '',
+		};
+		if ( ui.align && typeof ui.align === 'string' ) slot.textAlign = ui.align;
+		return slot;
+
+	} );
+
+}
+
 function collectTracksForObject( editor, objectUuid ) {
 
 	const clips = [];
@@ -995,7 +1042,8 @@ async function embedMediaPlayers( editor, pack ) {
 
 async function buildTextTemplatePack( editor, opts = {} ) {
 
-	const object = findTextObject( editor );
+	const textObjects = collectAllTextObjects( editor );
+	const object = textObjects[ 0 ] || findTextObject( editor );
 	if ( ! object ) {
 
 		throw new Error( 'Select a Text object first' );
@@ -1075,6 +1123,17 @@ async function buildTextTemplatePack( editor, opts = {} ) {
 		name: displayName,
 		text,
 	};
+	const textSlots = buildTextSlotsFromObjects( textObjects );
+	if ( textSlots.length > 1 ) {
+
+		textTemplate.textSlots = textSlots;
+		if ( textSlots[ 0 ] && textSlots[ 0 ].content != null ) {
+
+			text.content = String( textSlots[ 0 ].content );
+
+		}
+
+	}
 	if ( flowerStyle ) textTemplate.flowerStyle = flowerStyle;
 	if ( ui.flowerBaseFontSize != null && Number( ui.flowerBaseFontSize ) > 0 ) {
 

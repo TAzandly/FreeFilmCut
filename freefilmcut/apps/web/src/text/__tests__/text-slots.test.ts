@@ -3,6 +3,7 @@ import {
 	normalizeTextSlots,
 	updateTextSlotContent,
 	primaryTextContent,
+	slotsFromTemplateTexts,
 } from "@/text/text-slots";
 
 describe("normalizeTextSlots", () => {
@@ -47,5 +48,24 @@ describe("primaryTextContent", () => {
 				textSlots: [{ id: "a", content: "甲" }],
 			}),
 		).toBe("甲");
+	});
+});
+
+describe("slotsFromTemplateTexts", () => {
+	test("maps texts to CapCut-style slot labels", () => {
+		expect(
+			slotsFromTemplateTexts([
+				{ id: "uuid-a", content: "特邀嘉宾" },
+				{ id: "uuid-b", content: "小助理", textAlign: "vertical-center" },
+			]),
+		).toEqual([
+			{ id: "uuid-a", label: "第 1 段文本", content: "特邀嘉宾" },
+			{
+				id: "uuid-b",
+				label: "第 2 段文本",
+				content: "小助理",
+				textAlign: "vertical-center",
+			},
+		]);
 	});
 });

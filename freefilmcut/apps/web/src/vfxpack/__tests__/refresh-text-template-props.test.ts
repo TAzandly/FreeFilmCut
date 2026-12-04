@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
 	buildTextTemplateApply,
 	refreshTimelineFlowerPropsFromTemplatePack,
+	resolveTextTemplateApplySlots,
 } from "@/vfxpack/apply-text-template";
 import type { LoadedVfxPack } from "@/vfxpack/types";
 
@@ -48,6 +49,51 @@ function templatePack(): LoadedVfxPack {
 		},
 	};
 }
+
+describe("buildTextTemplateApply textSlots", () => {
+	test("reads multi-slot payload and keeps primary content on slot0", () => {
+		const pack = templatePack();
+		pack.manifest.textTemplate = {
+			...pack.manifest.textTemplate!,
+			text: { content: "A", fontSize: 48 },
+			textSlots: [
+				{ id: "uuid-1", label: "第 1 段文本", content: "A" },
+				{ id: "uuid-2", label: "第 2 段文本", content: "B" },
+			],
+		};
+		const applied = buildTextTemplateApply(pack);
+		expect(applied.content).toBe("A");
+		expect(applied.textSlots).toHaveLength(2);
+		expect(applied.textSlots[1]?.content).toBe("B");
+	});
+
+	test("synthesizes multiple UIText nodes from pack scene", () => {
+		const pack = templatePack();
+		pack.manifest.textTemplate = undefined;
+		pack.scene = {
+			nodes: [
+				{
+					uuid: "t1",
+					userData: { fccUI: { type: "text", text: "甲", align: "center" } },
+				},
+				{
+					uuid: "t2",
+					userData: {
+						fccUI: { type: "text", text: "乙", align: "vertical-center" },
+					},
+				},
+			],
+		};
+		const slots = resolveTextTemplateApplySlots({
+			tpl: null,
+			pack,
+			legacyContent: "甲",
+		});
+		expect(slots).toHaveLength(2);
+		expect(slots[1]?.content).toBe("乙");
+		expect(slots[1]?.textAlign).toBe("vertical-center");
+	});
+});
 
 describe("refreshTimelineFlowerPropsFromTemplatePack", () => {
 	test("replaces stale blob media/stickers from hydrated pack (F5)", () => {

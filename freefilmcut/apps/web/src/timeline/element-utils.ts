@@ -137,6 +137,7 @@ export function buildTextElement({
 			: {}),
 			...(t.textFxStack !== undefined ? { textFxStack: t.textFxStack } : {}),
 			...(t.textAnims !== undefined ? { textAnims: t.textAnims } : {}),
+			...(t.textSlots !== undefined ? { textSlots: t.textSlots } : {}),
 			...(t.captionStyleGroupId !== undefined
 				? { captionStyleGroupId: t.captionStyleGroupId }
 				: {}),

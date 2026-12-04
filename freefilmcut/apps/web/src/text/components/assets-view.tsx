@@ -391,6 +391,7 @@ function TextTemplateTab() {
 				textStickers: applied.textStickers,
 				textTemplateMediaPlayers: applied.textTemplateMediaPlayers,
 				textFxStack: applied.textFxStack,
+				textSlots: applied.textSlots,
 				...(applied.textAnims ? { textAnims: applied.textAnims } : {}),
 			},
 			startTime: currentTime,

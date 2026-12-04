@@ -26,6 +26,11 @@ import {
 } from "@/text/typography";
 import type { TextElement } from "@/timeline";
 import type { ParamValues } from "@/params";
+import {
+	normalizeTextSlots,
+	primaryTextContent,
+	type TextSlot,
+} from "@/text/text-slots";
 import { getLiveDragTransform } from "@/preview/live-drag-transform";
 import {
 	FCC_DEFAULT_TROIKA_FONT,
@@ -275,6 +280,8 @@ export type TimelineFlowerTextProps = {
 	textTemplateMediaPlayers?: Array<Record<string, unknown>> | null;
 	/** Source pack id for media file bytes / objectUrls. */
 	textTemplatePackId?: string | null;
+	/** Normalized multi-slot template text (uuid ↔ pack UIText). */
+	textSlots?: TextSlot[] | null;
 };
 
 
@@ -603,8 +610,16 @@ export function resolveTimelineFlowerTextProps({
 			}
 		}
 	}
+	const paramContent =
+		readTextParamString(p, "content", "Default text") || "Default text";
+	const rawSlots = (element as TextElement).textSlots;
+	const textSlots =
+		Array.isArray(rawSlots) && rawSlots.length > 0
+			? normalizeTextSlots({ content: paramContent, textSlots: rawSlots })
+			: null;
 	return {
-		content: readTextParamString(p, "content", "Default text") || "Default text",
+		content: primaryTextContent({ content: paramContent, textSlots: rawSlots }),
+		textSlots,
 		fontSize,
 		scaledFontSize: scaled,
 		fontFamily: readTextParamString(p, "fontFamily", "Noto Sans SC") || "Noto Sans SC",
@@ -814,10 +829,43 @@ export function contentHashForFlowerText(props: TimelineFlowerTextProps): string
 		stk: props.textStickers,
 		mp: props.textTemplateMediaPlayers,
 		tidPack: props.textTemplatePackId,
+		slots: props.textSlots,
 		cw: props.canvasWidth,
 		ch: props.canvasHeight,
-		rev: 67, // fcc-tl-flower-67: idle preview RAF sleep + light FPS meter
+		rev: 68, // multi-slot template text per UIText uuid
 	});
+}
+
+/** Resolve per-pack-UIText string from template slots (uuid match, else index). */
+export function templateSlotForUitext({
+	slots,
+	objectUuid,
+	objectIndex,
+	fallbackContent,
+}: {
+	slots: TextSlot[] | null | undefined;
+	objectUuid: string;
+	objectIndex: number;
+	fallbackContent: string;
+}): { content: string; textAlign?: TextSlot["textAlign"] } {
+	if (!slots || slots.length <= 1) {
+		return { content: fallbackContent };
+	}
+	const byId = slots.find((s) => s.id === objectUuid);
+	if (byId) {
+		return {
+			content: byId.content,
+			...(byId.textAlign !== undefined ? { textAlign: byId.textAlign } : {}),
+		};
+	}
+	const byIndex = slots[objectIndex];
+	if (byIndex) {
+		return {
+			content: byIndex.content,
+			...(byIndex.textAlign !== undefined ? { textAlign: byIndex.textAlign } : {}),
+		};
+	}
+	return { content: fallbackContent };
 }
 
 export type FlowerTextElementPatch = {

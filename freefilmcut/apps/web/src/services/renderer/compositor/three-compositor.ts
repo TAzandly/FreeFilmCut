@@ -212,6 +212,7 @@ import {
 	type TimelineFlowerTextProps,
 	resolveTroikaFontUrl,
 	looksLikeFontUrlOrPackPath,
+	templateSlotForUitext,
 } from "@/vfxpack/timeline-flower-text";
 import { bumpFlowerTextFrameEpoch } from "@/vfxpack/flower-text-epoch";
 import { isVerticalTextAlign, parseTextAlign } from "@/text/align";
@@ -3587,15 +3588,26 @@ class ThreeCompositor {
 			: null;
 		// Only skip parent Troika sync while a phase is actively driving char-split.
 		const willDriveTextAnim = !!activePack;
+		const uitextIndexByUuid = new Map<string, number>();
+		built.root.traverse((obj) => {
+			if (!isUIText(obj)) return;
+			uitextIndexByUuid.set(obj.uuid, uitextIndexByUuid.size);
+		});
 		built.root.traverse((obj) => {
 			if (!isUIText(obj)) return;
 			const ui = getFccUI(obj);
 			if (!ui) return;
-			ui.text = props.content;
+			const slot = templateSlotForUitext({
+				slots: props.textSlots,
+				objectUuid: obj.uuid,
+				objectIndex: uitextIndexByUuid.get(obj.uuid) ?? 0,
+				fallbackContent: props.content,
+			});
+			ui.text = slot.content;
 			ui.fontSize = props.scaledFontSize;
 			ui.color = props.color;
 			ui.align = parseTextAlign({
-				value: props.textAlign,
+				value: slot.textAlign ?? props.textAlign,
 				fallback: "center",
 			});
 			ui.bold = props.fontWeight === "bold";

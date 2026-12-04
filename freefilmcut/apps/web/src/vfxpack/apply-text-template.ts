@@ -23,6 +23,17 @@ import {
 import { getPackRegistrySnapshot, usePackRegistry, lookupPack } from "@/vfxpack/pack-registry";
 import { onPackRegistered } from "@/vfxpack/pack-registry-hooks";
 import { normalizeVfxPackType } from "@/vfxpack/pack-placement";
+import {
+	HORIZONTAL_TEXT_ALIGNS,
+	VERTICAL_TEXT_ALIGNS,
+	type TextAlign,
+} from "@/text/align";
+import {
+	normalizeTextSlots,
+	primaryTextContent,
+	slotsFromTemplateTexts,
+	type TextSlot,
+} from "@/text/text-slots";
 
 
 /** True text-template clips only (baked textAnim). Flower Effects may set textTemplatePackId for MediaPlayer->RT (art-text); those are not templates. fcc-tl-flower-63 */
@@ -48,6 +59,8 @@ export function isTextTemplateClip(element: {
 
 export type TextTemplateApplyResult = {
 	content: string;
+	/** Per-UIText template slots (element-level persistence in NLE). */
+	textSlots: TextSlot[];
 	paramsPatch: Partial<ParamValues>;
 	flowerStyle: unknown | null;
 	flowerBaseFontSize: number | null;
@@ -351,6 +364,58 @@ type SceneNodeLike = {
 		fccRenderTexture?: { width?: number; height?: number };
 	};
 };
+
+function textAlignFromPackValue(value: unknown): TextAlign | undefined {
+	if (typeof value !== "string") return undefined;
+	if ((HORIZONTAL_TEXT_ALIGNS as readonly string[]).includes(value)) {
+		return value as TextAlign;
+	}
+	if ((VERTICAL_TEXT_ALIGNS as readonly string[]).includes(value)) {
+		return value as TextAlign;
+	}
+	return undefined;
+}
+
+function collectTextSlotsFromPackScene(pack: LoadedVfxPack): TextSlot[] {
+	const scene = pack.scene as VfxSceneFile | null;
+	if (!scene || typeof scene !== "object") return [];
+	const roots =
+		(scene as { nodes?: SceneNodeLike[] }).nodes ||
+		((scene as { object?: SceneNodeLike }).object
+			? [(scene as { object: SceneNodeLike }).object]
+			: []);
+	const texts: Array<{ id: string; content: string; textAlign?: TextAlign }> = [];
+	walkSceneNodes(roots, (n) => {
+		const ui = n.userData?.fccUI;
+		if (!ui || ui.type !== "text") return;
+		const id = typeof n.uuid === "string" && n.uuid ? n.uuid : `slot${texts.length}`;
+		const align = textAlignFromPackValue(ui.align);
+		texts.push({
+			id,
+			content: typeof ui.text === "string" ? ui.text : "",
+			...(align !== undefined ? { textAlign: align } : {}),
+		});
+	});
+	return texts.length > 0 ? slotsFromTemplateTexts(texts) : [];
+}
+
+export function resolveTextTemplateApplySlots({
+	tpl,
+	pack,
+	legacyContent,
+}: {
+	tpl: TextTemplatePayload | null;
+	pack: LoadedVfxPack;
+	legacyContent: string;
+}): TextSlot[] {
+	const rawSlots = (tpl as { textSlots?: TextSlot[] } | null)?.textSlots;
+	if (Array.isArray(rawSlots) && rawSlots.length > 0) {
+		return normalizeTextSlots({ content: legacyContent, textSlots: rawSlots });
+	}
+	const fromScene = collectTextSlotsFromPackScene(pack);
+	if (fromScene.length > 1) return fromScene;
+	return normalizeTextSlots({ content: legacyContent, textSlots: null });
+}
 
 function walkSceneNodes(nodes: SceneNodeLike[] | undefined, fn: (n: SceneNodeLike) => void) {
 	if (!Array.isArray(nodes)) return;
@@ -657,6 +722,10 @@ export function synthesizeTextTemplateFromScene(
 			.map((m) => (typeof m.path === "string" ? m.path : ""))
 			.filter(Boolean);
 	}
+	const multiSlots = collectTextSlotsFromPackScene(pack);
+	if (multiSlots.length > 1) {
+		(tpl as { textSlots?: TextSlot[] }).textSlots = multiSlots;
+	}
 	return tpl;
 }
 
@@ -812,12 +881,18 @@ export function refreshTimelineFlowerPropsFromTemplatePack({
 export function buildTextTemplateApply(pack: LoadedVfxPack): TextTemplateApplyResult {
 	const { tpl, synthesizedFromScene } = resolveTextTemplatePayload(pack);
 	const text = tpl?.text;
-	const content =
+	const legacyContent =
 		(typeof text?.content === "string" && text.content.length > 0
 			? text.content
 			: null) ||
 		pack.displayName ||
 		"Text template";
+	const textSlots = resolveTextTemplateApplySlots({
+		tpl,
+		pack,
+		legacyContent,
+	});
+	const content = primaryTextContent({ content: legacyContent, textSlots });
 
 	const paramsPatch: Partial<ParamValues> = {};
 	if (typeof text?.fontSize === "number") paramsPatch.fontSize = text.fontSize;
@@ -887,6 +962,7 @@ export function buildTextTemplateApply(pack: LoadedVfxPack): TextTemplateApplyRe
 
 	return {
 		content,
+		textSlots,
 		paramsPatch,
 		flowerStyle,
 		flowerBaseFontSize: baseFs > 0 ? baseFs : null,

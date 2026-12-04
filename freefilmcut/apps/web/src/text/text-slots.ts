@@ -61,3 +61,17 @@ export function primaryTextContent({
 	const slots = normalizeTextSlots({ content, textSlots });
 	return slots[0]?.content ?? (typeof content === "string" ? content : "");
 }
+
+export function slotsFromTemplateTexts(
+	texts: Array<{ id: string; content: string; textAlign?: TextAlign }>,
+): TextSlot[] {
+	return texts.map((t, i) => {
+		const slot: TextSlot = {
+			id: t.id || `slot${i}`,
+			label: `第 ${i + 1} 段文本`,
+			content: t.content,
+		};
+		if (t.textAlign !== undefined) slot.textAlign = t.textAlign;
+		return slot;
+	});
+}

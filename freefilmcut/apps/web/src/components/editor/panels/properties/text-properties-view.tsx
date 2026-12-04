@@ -40,6 +40,11 @@ import type { TextElement } from "@/timeline";
 import type { ParamValues } from "@/params";
 import { parseTextAlign, type TextAlign } from "@/text/align";
 import {
+	normalizeTextSlots,
+	updateTextSlotContent,
+	primaryTextContent,
+} from "@/text/text-slots";
+import {
 	loadFlowerPackCatalog,
 	type LoadedFlowerPackPreset,
 } from "@/vfxpack/flower-pack-catalog";
@@ -230,6 +235,35 @@ function TextPage({ element, trackId }: { element: TextElement; trackId: string 
 	);
 }
 
+function TemplateSlotTextarea({
+	label,
+	value,
+	onChange,
+	onBlurCommit,
+}: {
+	label: string;
+	value: string;
+	onChange: (next: string) => void;
+	onBlurCommit: () => void;
+}) {
+	const field = useImeSafeText({ value, onChange, onBlurCommit });
+	return (
+		<div className="space-y-1">
+			<div className="text-muted-foreground text-[11px] font-medium">{label}</div>
+			<Textarea
+				value={field.value}
+				placeholder="Text"
+				className="min-h-[56px] resize-none"
+				onFocus={field.onFocus}
+				onCompositionStart={field.onCompositionStart}
+				onCompositionEnd={field.onCompositionEnd}
+				onChange={field.onChange}
+				onBlur={field.onBlur}
+			/>
+		</div>
+	);
+}
+
 function BasicTab({ element, trackId }: { element: TextElement; trackId: string }) {
 	const editor = useEditor();
 	const { renderElement, previewUpdates, commit } = useElementPreview({
@@ -370,20 +404,52 @@ function BasicTab({ element, trackId }: { element: TextElement; trackId: string 
 		onChange: (next) => patchParams({ content: next }),
 		onBlurCommit: commit,
 	});
+	const templateSlots = normalizeTextSlots({
+		content,
+		textSlots: (renderElement as TextElement).textSlots,
+	});
+	const multiSlotTemplate = isTpl && templateSlots.length > 1;
+
+	const patchTemplateSlot = (slotId: string, nextContent: string) => {
+		const nextSlots = updateTextSlotContent({
+			slots: templateSlots,
+			slotId,
+			content: nextContent,
+		});
+		const primary = primaryTextContent({ content: null, textSlots: nextSlots });
+		previewUpdates({
+			textSlots: nextSlots,
+			params: { ...(renderElement.params ?? {}), content: primary } as ParamValues,
+		});
+	};
 
 	return (
 		<div className="flex flex-col pb-4">
 			<div className="space-y-3 px-3.5 pt-3">
-				<Textarea
-					value={contentField.value}
-					placeholder="Default text"
-					className="min-h-[72px] resize-none"
-					onFocus={contentField.onFocus}
-					onCompositionStart={contentField.onCompositionStart}
-					onCompositionEnd={contentField.onCompositionEnd}
-					onChange={contentField.onChange}
-					onBlur={contentField.onBlur}
-				/>
+				{multiSlotTemplate ? (
+					<div className="space-y-3">
+						{templateSlots.map((slot, index) => (
+							<TemplateSlotTextarea
+								key={slot.id}
+								label={slot.label ?? `第 ${index + 1} 段文本`}
+								value={slot.content}
+								onChange={(next) => patchTemplateSlot(slot.id, next)}
+								onBlurCommit={commit}
+							/>
+						))}
+					</div>
+				) : (
+					<Textarea
+						value={contentField.value}
+						placeholder="Default text"
+						className="min-h-[72px] resize-none"
+						onFocus={contentField.onFocus}
+						onCompositionStart={contentField.onCompositionStart}
+						onCompositionEnd={contentField.onCompositionEnd}
+						onChange={contentField.onChange}
+						onBlur={contentField.onBlur}
+					/>
+				)}
 				<StylePresetsRow
 					activeColor={color}
 					onPick={(next) => commitColor(next)}
@@ -809,6 +875,18 @@ function TemplatesTab({ element, trackId }: { element: TextElement; trackId: str
 			typeof params.content === "string" && params.content.length > 0
 				? params.content
 				: applied.content;
+		let textSlots = applied.textSlots;
+		if (
+			keepContent !== applied.content &&
+			textSlots.length > 0 &&
+			textSlots[0]
+		) {
+			textSlots = updateTextSlotContent({
+				slots: textSlots,
+				slotId: textSlots[0].id,
+				content: keepContent,
+			});
+		}
 		editor.timeline.updateElements({
 			updates: [
 				{
@@ -819,8 +897,9 @@ function TemplatesTab({ element, trackId }: { element: TextElement; trackId: str
 						params: {
 							...params,
 							...applied.paramsPatch,
-							content: keepContent,
+							content: primaryTextContent({ content: keepContent, textSlots }),
 						},
+						textSlots,
 						flowerStyle: applied.flowerStyle,
 						flowerBaseFontSize: applied.flowerBaseFontSize,
 						flowerDesignCanvasHeight: null,

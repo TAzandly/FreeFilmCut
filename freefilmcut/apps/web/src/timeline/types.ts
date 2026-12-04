@@ -194,6 +194,8 @@ export interface TextElement extends BaseTimelineElement {
 	flowerTemplateId?: string | null;
 	/** Source text-template pack id (Assets → Text templates). */
 	textTemplatePackId?: string | null;
+	/** Multi-UIText template slots (content per scene text uuid). */
+	textSlots?: import("@/text/text-slots").TextSlot[] | null;
 	/** Remapped textStickers from text-template (textures → pack objectUrls). Clip AABB follow via text-stickers. */
 	textStickers?: Array<Record<string, unknown>> | null;
 	/** MediaFramePlayers descriptors from text-template (gif/seq/video paths inside pack). */
