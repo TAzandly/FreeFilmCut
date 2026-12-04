@@ -1,4 +1,4 @@
-import { TICKS_PER_SECOND } from "@/wasm";
+import { roundMediaTime, TICKS_PER_SECOND } from "@/wasm";
 
 export function localSecToTimelineTicks({
 	localSec,
@@ -7,7 +7,9 @@ export function localSecToTimelineTicks({
 	localSec: number;
 	elementStartTime: number;
 }): number {
-	return elementStartTime + localSec * TICKS_PER_SECOND;
+	return roundMediaTime({
+		time: elementStartTime + localSec * TICKS_PER_SECOND,
+	});
 }
 
 export function timelineTicksToLocalSec({

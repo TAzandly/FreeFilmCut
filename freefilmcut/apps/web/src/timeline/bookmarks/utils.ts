@@ -1,6 +1,11 @@
 import type { Bookmark } from "@/timeline";
 import type { FrameRate } from "opencut-wasm";
-import { addMediaTime, roundFrameTime, type MediaTime } from "@/wasm";
+import {
+	addMediaTime,
+	roundFrameTime,
+	roundMediaTime,
+	type MediaTime,
+} from "@/wasm";
 
 function bookmarkTimeEqual({
 	bookmarkTime,
@@ -113,7 +118,9 @@ export function getFrameTime({
 	time: MediaTime;
 	fps: FrameRate;
 }): MediaTime {
-	return roundFrameTime({ time, fps });
+	// Defensive: ripple/float arithmetic can leave near-integer ticks
+	// (e.g. 523200.00000000006) that wasm MediaTime rejects as i64.
+	return roundFrameTime({ time: roundMediaTime({ time }), fps });
 }
 
 export function getBookmarkAtTime({
