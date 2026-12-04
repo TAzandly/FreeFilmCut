@@ -326,11 +326,25 @@ async function ensureModelOnDisk(venvPython) {
 	return dest;
 }
 
+function nvidiaCuda12BinDirs(venvDir) {
+	const sitePackages = path.join(venvDir, "Lib", "site-packages", "nvidia");
+	if (!existsSync(sitePackages)) return [];
+	const bins = [];
+	for (const name of readdirSync(sitePackages)) {
+		const bin = path.join(sitePackages, name, "bin");
+		if (existsSync(bin)) bins.push(bin);
+	}
+	return bins;
+}
+
 function spawnServer(venvPython) {
+	const venvDir = path.dirname(path.dirname(venvPython));
+	const cudaBins = nvidiaCuda12BinDirs(venvDir);
 	const env = {
 		...process.env,
 		PYTHONPATH: __dirname,
 		PYTHONUNBUFFERED: "1",
+		PATH: [...cudaBins, process.env.PATH || ""].join(path.delimiter),
 	};
 	const child = spawn(
 		venvPython,
