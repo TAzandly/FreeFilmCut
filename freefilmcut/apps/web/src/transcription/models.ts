@@ -5,31 +5,24 @@ import type {
 
 export const TRANSCRIPTION_MODELS: TranscriptionModel[] = [
 	{
-		id: "whisper-tiny",
-		name: "Tiny",
-		huggingFaceId: "onnx-community/whisper-tiny",
-		description: "Fastest, lower accuracy",
-	},
-	{
-		id: "whisper-small",
+		id: "small",
 		name: "Small",
-		huggingFaceId: "onnx-community/whisper-small",
-		description: "Good balance of speed and accuracy",
+		huggingFaceId: "rhasspy/faster-whisper-small-int8",
+		description: "本机 int8，速度最快，适合快速草稿",
 	},
 	{
-		id: "whisper-medium",
+		id: "medium",
 		name: "Medium",
-		// onnx-community/whisper-medium is private (HF 401); Xenova mirror is public + has q4.
-		huggingFaceId: "Xenova/whisper-medium",
-		description: "Higher accuracy, slower",
+		huggingFaceId: "mukowaty/faster-whisper-int8",
+		description: "本机 int8，速度与准确度更均衡",
 	},
 	{
-		id: "whisper-large-v3-turbo",
+		id: "large-v3-turbo",
 		name: "Large v3 Turbo",
-		huggingFaceId: "onnx-community/whisper-large-v3-turbo",
-		description: "Best accuracy, requires WebGPU for good performance",
+		huggingFaceId: "Rhizkit/faster-whisper-large-v3-turbo-int8",
+		description: "本机 int8，默认推荐，中文识别更准确",
 	},
 ];
 
 export const DEFAULT_TRANSCRIPTION_MODEL: TranscriptionModelId =
-	"whisper-small";
+	"large-v3-turbo";

@@ -36,10 +36,9 @@ export interface TranscriptionProgress {
 }
 
 export type TranscriptionModelId =
-	| "whisper-tiny"
-	| "whisper-small"
-	| "whisper-medium"
-	| "whisper-large-v3-turbo";
+	| "small"
+	| "medium"
+	| "large-v3-turbo";
 
 export interface TranscriptionModel {
 	id: TranscriptionModelId;
