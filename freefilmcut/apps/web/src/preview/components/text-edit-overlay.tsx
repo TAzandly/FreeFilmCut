@@ -10,6 +10,10 @@ import {
 } from "@/animation";
 import { resolveTransformAtTime } from "@/rendering/animation-values";
 import { buildTransformFromParams } from "@/rendering";
+import {
+	isVerticalTextAlign,
+	verticalBlockHorizontalAlign,
+} from "@/text/align";
 import { resolveTextLayout } from "@/text/primitives";
 import {
 	buildTextBackgroundFromElement,
@@ -127,6 +131,10 @@ export function TextEditOverlay({
 		? (bg.paddingY ?? DEFAULTS.text.background.paddingY) * fontSizeRatio
 		: 0;
 
+	const cssTextAlign = isVerticalTextAlign(textParams.textAlign)
+		? verticalBlockHorizontalAlign(textParams.textAlign)
+		: textParams.textAlign;
+
 	return (
 		<div
 			className="absolute"
@@ -150,7 +158,7 @@ export function TextEditOverlay({
 					fontFamily: textParams.fontFamily,
 					fontWeight: textParams.fontWeight === "bold" ? "bold" : "normal",
 					fontStyle: textParams.fontStyle === "italic" ? "italic" : "normal",
-					textAlign: textParams.textAlign,
+					textAlign: cssTextAlign,
 					letterSpacing: `${canvasLetterSpacing}px`,
 					lineHeight,
 					color: "transparent",

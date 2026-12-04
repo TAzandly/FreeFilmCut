@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
 	isVerticalTextAlign,
 	parseTextAlign,
+	verticalBlockHorizontalAlign,
 	HORIZONTAL_TEXT_ALIGNS,
 	VERTICAL_TEXT_ALIGNS,
 } from "@/text/align";
@@ -39,5 +40,13 @@ describe("isVerticalTextAlign", () => {
 		for (const a of HORIZONTAL_TEXT_ALIGNS) {
 			expect(isVerticalTextAlign(a)).toBe(false);
 		}
+	});
+});
+
+describe("verticalBlockHorizontalAlign", () => {
+	test("maps vertical alignment to horizontal block placement", () => {
+		expect(verticalBlockHorizontalAlign("vertical-left")).toBe("left");
+		expect(verticalBlockHorizontalAlign("vertical-center")).toBe("center");
+		expect(verticalBlockHorizontalAlign("vertical-right")).toBe("right");
 	});
 });

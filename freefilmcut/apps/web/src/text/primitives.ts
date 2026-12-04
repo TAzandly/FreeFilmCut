@@ -1,7 +1,11 @@
 import type { TextCanvasContext, TextBlockMeasurement } from "@/text/layout";
 import { DEFAULTS } from "@/timeline/defaults";
 import { clamp } from "@/utils/math";
-import type { TextAlign } from "./align";
+import {
+	isVerticalTextAlign,
+	verticalBlockHorizontalAlign,
+	type TextAlign,
+} from "./align";
 import { DEFAULT_FONT_SIZE, FONT_SIZE_RATIO_REFERENCE } from "./typography";
 import { CORNER_RADIUS_MAX, CORNER_RADIUS_MIN } from "./background";
 import {
@@ -56,6 +60,12 @@ export interface ResolvedTextBackgroundLike {
 
 export function quoteFontFamily({ fontFamily }: { fontFamily: string }): string {
 	return `"${fontFamily.replace(/"/g, '\\"')}"`;
+}
+
+function toCanvasTextAlign(textAlign: TextAlign): CanvasTextAlign {
+	return isVerticalTextAlign(textAlign)
+		? verticalBlockHorizontalAlign(textAlign)
+		: textAlign;
 }
 
 export function buildTextFontString({
@@ -157,8 +167,9 @@ export function drawMeasuredTextLayout({
 	backgroundColor?: string;
 	textBaseline?: CanvasTextBaseline;
 }): void {
+	const canvasTextAlign = toCanvasTextAlign(layout.textAlign);
 	ctx.font = layout.fontString;
-	ctx.textAlign = layout.textAlign;
+	ctx.textAlign = canvasTextAlign;
 	ctx.textBaseline = textBaseline;
 	ctx.fillStyle = textColor;
 	setCanvasLetterSpacing({ ctx, letterSpacingPx: layout.letterSpacing });
@@ -211,7 +222,7 @@ export function drawMeasuredTextLayout({
 			lineY,
 			metrics: layout.lineMetrics[index],
 			scaledFontSize: layout.scaledFontSize,
-			textAlign: layout.textAlign,
+			textAlign: canvasTextAlign,
 		});
 	}
 }
@@ -230,7 +241,7 @@ export function strokeMeasuredTextLayout({
 	textBaseline?: CanvasTextBaseline;
 }): void {
 	ctx.font = layout.fontString;
-	ctx.textAlign = layout.textAlign;
+	ctx.textAlign = toCanvasTextAlign(layout.textAlign);
 	ctx.textBaseline = textBaseline;
 	ctx.strokeStyle = strokeColor;
 	ctx.lineWidth = strokeWidth;

@@ -1,6 +1,11 @@
+import {
+	isVerticalTextAlign,
+	verticalBlockHorizontalAlign,
+	type HorizontalTextAlign,
+	type TextAlign,
+} from "@/text/align";
 import type { TextBackground } from "@/text/background";
 import { DEFAULTS } from "@/timeline/defaults";
-import type { TextAlign } from "@/text/primitives";
 
 type TextRect = {
 	left: number;
@@ -82,12 +87,15 @@ function getTextRect({
 	textAlign: TextAlign;
 	block: TextBlockMeasurement;
 }): TextRect {
-	const textAlignToLeft: Record<typeof textAlign, number> = {
+	const horizontalAlign: HorizontalTextAlign = isVerticalTextAlign(textAlign)
+		? verticalBlockHorizontalAlign(textAlign)
+		: textAlign;
+	const textAlignToLeft: Record<HorizontalTextAlign, number> = {
 		left: 0,
 		right: -block.maxWidth,
 		center: -block.maxWidth / 2,
 	};
-	const left = textAlignToLeft[textAlign];
+	const left = textAlignToLeft[horizontalAlign];
 
 	return {
 		left,
