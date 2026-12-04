@@ -112,6 +112,15 @@ if exist "%ROOT%\tools\smart-matte-server\ensure-server.mjs" (
   echo.
 )
 
+REM Auto-start local ASR server (127.0.0.1:39202) if needed.
+REM Do NOT wait: first-run pip + model download must not block NLE boot.
+if exist "%ROOT%\tools\asr-server\ensure-server.mjs" (
+  echo [INFO] Ensuring asr-server on 127.0.0.1:39202 ^(background^) ...
+  echo        If the Whisper model is missing it downloads in the background.
+  start "FreeFilmCut-asr-ensure" /b bun "%ROOT%\tools\asr-server\ensure-server.mjs"
+  echo.
+)
+
 REM If port 3000 already listening, just open the browser.
 netstat -ano | findstr /R /C:":3000 .*LISTENING" >nul 2>&1
 if not errorlevel 1 (

@@ -14,6 +14,7 @@
     "dev:wasm": "cargo watch -w rust/crates -w rust/wasm/src -s 'wasm-pack build rust/wasm --target bundler --out-dir pkg'",
 		"dev:web": "turbo run dev --filter=@opencut/web",
 		"smart-matte:ensure": "bun ../tools/smart-matte-server/ensure-server.mjs",
+		"asr:ensure": "bun ../tools/asr-server/ensure-server.mjs",
     "format:web": "prettier apps/web/src/services/renderer --write",
     "generate:fonts": "npx tsx apps/web/scripts/generate-font-sprites.ts",
     "lint:web": "eslint apps/web/src --ext .ts,.tsx",

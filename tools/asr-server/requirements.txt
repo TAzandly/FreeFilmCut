@@ -2,5 +2,6 @@ fastapi>=0.115
 uvicorn[standard]>=0.32
 python-multipart>=0.0.9
 faster-whisper>=1.1.0
+huggingface_hub>=0.26
 numpy>=1.26
 pytest>=8.0
