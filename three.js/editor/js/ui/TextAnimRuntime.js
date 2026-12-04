@@ -364,6 +364,7 @@ export function ensureTextAnimPreview( group, rect ) {
 	root.userData.__fccReady = false;
 	group.add( root );
 
+	// Multi-column vertical carets are not yet valid for char-anim (Task 9).
 	const layoutSrc = findLayoutSourceTroika( group );
 	const parentCarets = readCaretPositions( layoutSrc );
 

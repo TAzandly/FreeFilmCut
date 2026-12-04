@@ -1,6 +1,7 @@
 /**
  * Vertical CJK text column layout (keep in sync with
  * freefilmcut/apps/web/src/text/vertical-layout.ts).
+ * Block horizontal alignment: freefilmcut/apps/web/src/text/align.ts.
  */
 
 function verticalBlockHorizontalAlign( align ) {

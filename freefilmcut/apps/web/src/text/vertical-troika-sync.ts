@@ -1,3 +1,8 @@
+/**
+ * Vertical Troika column layout for web preview/export (keep in sync with
+ * three.js/editor/js/ui/UIText.js: applyVerticalColumnToTroika,
+ * removeVerticalColumnChildren, layoutUiVertical).
+ */
 import { isVerticalTextAlign, verticalBlockHorizontalAlign } from "@/text/align";
 import { layoutVerticalText, type VerticalTextLayout } from "@/text/vertical-layout";
 

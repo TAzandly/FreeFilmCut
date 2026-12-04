@@ -2630,7 +2630,7 @@ function flowerSyncSignature( ui, rect, mode, style ) {
 		shadowWidth: 1, // fcc-ui-108 shadow dilate/width
 		cjkOpaqueAlphaTest: 0, // fcc-ui-108 drop hard alphaTest; restore SDF AA
 		shadowNestedStrokes: 1, // fcc-ui-108 Path1: strokes on shadow pass
-		verticalTroikaColumns: 1,
+		verticalTroikaColumns: 1, // sig rev bump (cache bust); not live column count
 		style, w, h, mode,
 	} );
 

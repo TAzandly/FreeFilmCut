@@ -45,6 +45,7 @@ export const FCC_DEFAULT_TEXT_FONT = "/fonts/NotoSansSC-Regular.ttf";
 /**
  * Prefer the parent's already-synced face/fill Troika for caret metrics.
  * Searches direct children and the textanim park bucket.
+ * Multi-column vertical carets are not yet valid for char-anim (Task 9).
  */
 export function findLayoutSourceTroika(
 	group: THREE.Object3D,

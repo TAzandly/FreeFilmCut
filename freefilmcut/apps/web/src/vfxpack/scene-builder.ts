@@ -2045,7 +2045,7 @@ if (uFccTexUse > 0.5) {
 						flowerBaseFontSize: ui.flowerBaseFontSize ?? null,
 						w,
 						h,
-						verticalTroikaColumns: 1,
+						verticalTroikaColumns: 1, // sig rev bump (cache bust); not live column count
 						innerFaceMask: 4, // fcc-ui-70 stencil Face clip
 						strokeContentPaint: 5, // fcc-ui-81 SDF expand underlay
 						effectStack: 1, // fcc-ui-84 free-order stack
