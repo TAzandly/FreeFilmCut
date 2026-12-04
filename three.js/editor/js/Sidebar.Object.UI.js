@@ -393,16 +393,19 @@ function SidebarObjectUI( editor ) {
 
 	const alignRow = new UIRow();
 	alignRow.add( new UIText( '对齐' ).setClass( 'Label' ).setWidth( '90px' ) );
-	const alignSelect = new UISelect().setWidth( '70px' ).setOptions( {
+	const alignSelect = new UISelect().setWidth( '72px' ).setOptions( {
 		left: '左',
 		center: '中',
 		right: '右',
+		'vertical-left': '竖左',
+		'vertical-center': '竖中',
+		'vertical-right': '竖右',
 	} ).onChange( commitText );
 	alignRow.add( alignSelect );
 	const vAlignSelect = new UISelect().setWidth( '70px' ).setMarginLeft( '4px' ).setOptions( {
 		top: '上',
 		middle: '中',
-			bottom: '下',
+		bottom: '下',
 	} ).onChange( commitText );
 	alignRow.add( vAlignSelect );
 	textBlock.add( alignRow );
