@@ -20,7 +20,9 @@
 | `tools/asr-server/asr_server/__init__.py` | Package marker |
 | `tools/asr-server/asr_server/models.py` | Tier → HF repo / local dir mapping |
 | `tools/asr-server/asr_server/device.py` | CUDA vs CPU + compute_type |
-| `tools/asr-server/asr_server/transcribe.py` | faster-whisper load + word timestamps → JSON shape |
+| `tools/asr-server/asr_server/transcribe.py` | Map Whisper segments/words → JSON shape |
+| `tools/asr-server/asr_server/pipeline.py` | WAV bytes → faster-whisper → mapped result |
+| `tools/asr-server/asr_server/engine.py` | Lazy WhisperModel cache + health payload |
 | `tools/asr-server/asr_server/app.py` | FastAPI `/health`, `/v1/transcribe` |
 | `tools/asr-server/tests/test_map_result.py` | Pure mapping tests |
 | `tools/asr-server/tests/test_models.py` | Tier config tests |
@@ -339,19 +341,22 @@ def health_payload() -> dict:
 ```
 
 ```python
-# append to transcribe.py
+# tools/asr-server/asr_server/pipeline.py
+from __future__ import annotations
+
+import tempfile
+from pathlib import Path
+
+from .engine import get_whisper
+from .transcribe import map_whisper_result
+
+
 def transcribe_wav_bytes(
     wav_bytes: bytes,
     *,
     tier: str,
     language: str | None,
 ) -> dict:
-    import tempfile
-    from pathlib import Path
-
-    from .engine import get_whisper
-    from .transcribe import map_whisper_result  # if split, import carefully
-
     model = get_whisper(tier)
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
         f.write(wav_bytes)
@@ -374,8 +379,6 @@ def transcribe_wav_bytes(
     finally:
         tmp.unlink(missing_ok=True)
 ```
-
-Fix import cycles: keep `map_whisper_result` in `transcribe.py` and `transcribe_wav_bytes` in `engine.py` or a `pipeline.py` if needed—do not circular-import.
 
 ```python
 # tools/asr-server/asr_server/app.py
