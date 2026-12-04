@@ -48,6 +48,13 @@ import {
 	uvModeToPerCharUniform,
 	type FlowerStyle,
 } from "@/vfxpack/flower-style";
+import { isVerticalTextAlign, verticalBlockHorizontalAlign } from "@/text/align";
+import {
+	applyTroikaVerticalColumnLayout,
+	layoutUiVerticalText,
+	verticalColumnMeshName,
+	VERTICAL_COLUMN_SUFFIX,
+} from "@/text/vertical-troika-sync";
 import { bumpFlowerTextFrameEpoch } from "@/vfxpack/flower-text-epoch";
 import {
 	normalizeAnim,
@@ -1493,6 +1500,7 @@ if (uFccTexUse > 0.5) {
 					const fontSize = Number(ui.fontSize) > 0 ? Number(ui.fontSize) : 48;
 					const align = String(ui.align || "center");
 					const vAlign = String(ui.verticalAlign || "middle");
+					const vertical = isVerticalTextAlign(align);
 					// Fake bold uses SDF expand (uFccStrokeExpand), not a bold font file.
 					const fontUrl = resolveFont(String(ui.font || ""));
 					troika.font = fontUrl;
@@ -1501,21 +1509,35 @@ if (uFccTexUse > 0.5) {
 						Number(troika.sdfGlyphSize) || 0,
 						FCC_TROIKA_SDF_GLYPH_SIZE,
 					);
+					const blockH = vertical
+						? verticalBlockHorizontalAlign(align)
+						: align;
 					troika.anchorX =
-						align === "left" ? "left" : align === "right" ? "right" : "center";
-					troika.anchorY =
-						vAlign === "top" ? "top" : vAlign === "bottom" ? "bottom" : "middle";
-					troika.textAlign =
-						align === "left" || align === "right" || align === "justify"
-							? align
-							: "center";
-					troika.letterSpacing = Number(ui.letterSpacing) || 0;
-					troika.lineHeight =
-						Number(ui.lineHeight) > 0 ? Number(ui.lineHeight) : 1.2;
-					troika.maxWidth = rectW > 0 ? rectW : Number(ui.sizeDelta?.[0]) || 400;
-					troika.overflowWrap = "break-word";
+						blockH === "left" ? "left" : blockH === "right" ? "right" : "center";
+					if (vertical) {
+						troika.anchorY = "top";
+						troika.textAlign = "center";
+						troika.letterSpacing = 0;
+						troika.lineHeight =
+							(fontSize + (Number(ui.letterSpacing) || 0)) / fontSize;
+						troika.maxWidth = 1e6;
+						troika.overflowWrap = "normal";
+						troika.text = "";
+					} else {
+						troika.anchorY =
+							vAlign === "top" ? "top" : vAlign === "bottom" ? "bottom" : "middle";
+						troika.textAlign =
+							align === "left" || align === "right" || align === "justify"
+								? align
+								: "center";
+						troika.letterSpacing = Number(ui.letterSpacing) || 0;
+						troika.lineHeight =
+							Number(ui.lineHeight) > 0 ? Number(ui.lineHeight) : 1.2;
+						troika.maxWidth = rectW > 0 ? rectW : Number(ui.sizeDelta?.[0]) || 400;
+						troika.overflowWrap = "break-word";
+						troika.text = String(ui.text ?? "");
+					}
 					troika.frustumCulled = false;
-					troika.text = String(ui.text ?? "");
 					troika.outlineWidth = 0;
 					troika.outlineOpacity = 0;
 					troika.outlineBlur = 0;
@@ -1989,6 +2011,10 @@ if (uFccTexUse > 0.5) {
 					const g = target?.group ?? group;
 					const ui = target?.ui ?? fccUI;
 					const w = rect?.w ?? Number(ui.sizeDelta?.[0]) ?? 400;
+					const h =
+						rect?.h ??
+						Number(ui.sizeDelta?.[1]) ??
+						(Number(ui.fontSize) > 0 ? Number(ui.fontSize) : 48) * 3;
 					// Char-split owns drawing: never rebuild/re-show parent Effect stack.
 					// (layoutAllCanvases / compositor sync used to race Troika callbacks → double text)
 					const hideOrig = !!(g.userData as { __fccTextAnimHideOriginals?: boolean })
@@ -2018,6 +2044,8 @@ if (uFccTexUse > 0.5) {
 						flowerStyle: ui.flowerStyle ?? null,
 						flowerBaseFontSize: ui.flowerBaseFontSize ?? null,
 						w,
+						h,
+						verticalTroikaColumns: 1,
 						innerFaceMask: 4, // fcc-ui-70 stencil Face clip
 						strokeContentPaint: 5, // fcc-ui-81 SDF expand underlay
 						effectStack: 1, // fcc-ui-84 free-order stack
@@ -2030,7 +2058,15 @@ if (uFccTexUse > 0.5) {
 					const token = ++textSyncToken;
 
 					const passes = buildPasses(style);
+					const vLayout = layoutUiVerticalText(ui, { w, h });
 					const keep = new Set(passes.map((p) => p.name));
+					if (vLayout) {
+						for (const pass of passes) {
+							for (let ci = 1; ci < vLayout.columns.length; ci++) {
+								keep.add(verticalColumnMeshName(pass.name, ci));
+							}
+						}
+					}
 					const toRemove: THREE.Object3D[] = [];
 					for (const child of [...g.children]) {
 						if (
@@ -2081,9 +2117,74 @@ if (uFccTexUse > 0.5) {
 						if (hideOrigNow) mesh.layers.disableAll();
 						const z = (i - passes.length) * zStep;
 						applyPass(mesh, pass, w, z, ui);
-						const m = mesh;
+						const columnMeshes: InstanceType<typeof TroikaText>[] = [mesh];
+						if (vLayout && vLayout.columns.length > 0) {
+							applyTroikaVerticalColumnLayout(
+								mesh,
+								ui,
+								vLayout.columns[0]!.chars,
+								vLayout.columns[0]!.x,
+								vLayout.height,
+							);
+							for (let ci = 1; ci < vLayout.columns.length; ci++) {
+								const colName = verticalColumnMeshName(pass.name, ci);
+								let colMesh = g.children.find((c) => c.name === colName) as
+									| InstanceType<typeof TroikaText>
+									| undefined;
+								if (!colMesh || typeof colMesh.sync !== "function") {
+									if (colMesh) g.remove(colMesh);
+									colMesh = new TroikaText();
+									colMesh.name = colName;
+									colMesh.frustumCulled = false;
+									colMesh.castShadow = false;
+									colMesh.receiveShadow = false;
+									const uiMode = getOwningCanvasRenderMode(g);
+									colMesh.layers.set(
+										uiMode === "camera" ? UI_CAMERA_LAYER : UI_LAYER,
+									);
+								}
+								if (colMesh.parent === g) g.remove(colMesh);
+								g.add(colMesh);
+								colMesh.visible = mesh.visible;
+								if (hideOrigNow) colMesh.layers.disableAll();
+								applyPass(colMesh, pass, w, z, ui);
+								applyTroikaVerticalColumnLayout(
+									colMesh,
+									ui,
+									vLayout.columns[ci]!.chars,
+									vLayout.columns[ci]!.x,
+									vLayout.height,
+								);
+								columnMeshes.push(colMesh);
+							}
+							for (let ci = vLayout.columns.length; ; ci++) {
+								const extraName = verticalColumnMeshName(pass.name, ci);
+								const extra = g.children.find((c) => c.name === extraName);
+								if (!extra) break;
+								g.remove(extra);
+								try {
+									(extra as { dispose?: () => void }).dispose?.();
+								} catch {
+									/* ignore */
+								}
+							}
+						} else {
+							const prefix = pass.name + VERTICAL_COLUMN_SUFFIX;
+							for (const child of [...g.children]) {
+								if (child.name.startsWith(prefix)) {
+									g.remove(child);
+									try {
+										(child as { dispose?: () => void }).dispose?.();
+									} catch {
+										/* ignore */
+									}
+								}
+							}
+						}
 						const p = pass;
-						m.sync(() => {
+						for (let colIndex = 0; colIndex < columnMeshes.length; colIndex++) {
+							const m = columnMeshes[colIndex]!;
+							m.sync(() => {
 							if (token !== textSyncToken) return;
 							if (p.layer.content) {
 								const nc = normalizeFillContent(p.layer.content);
@@ -2148,9 +2249,11 @@ if (uFccTexUse > 0.5) {
 										if (stDerived) m.color = "#ffffff";
 										markTroikaHollowFill(m, false);
 										if (p.shadowParent) {
+											const col = vLayout?.columns[colIndex];
+											const blockTopY = vLayout ? vLayout.height / 2 : 0;
 											m.position.set(
-												Number(p.shadowParent.offsetX) || 0,
-												Number(p.shadowParent.offsetY) || 0,
+												(col?.x ?? 0) + (Number(p.shadowParent.offsetX) || 0),
+												blockTopY + (Number(p.shadowParent.offsetY) || 0),
 												m.position.z,
 											);
 										}
@@ -2196,7 +2299,13 @@ if (uFccTexUse > 0.5) {
 												boldExpandForUi(ui)
 											: 0;
 										markTroikaHollowFill(m, blurSync > 1e-5);
-										m.position.set(ox, oy, m.position.z);
+										const col = vLayout?.columns[colIndex];
+										const blockTopY = vLayout ? vLayout.height / 2 : 0;
+										m.position.set(
+											(col?.x ?? 0) + ox,
+											blockTopY + oy,
+											m.position.z,
+										);
 										applyInnerShadowFaceMask(m);
 									}
 								} else {
@@ -2230,6 +2339,7 @@ if (uFccTexUse > 0.5) {
 							// Glyphs ready — wake OpenCut preview (same-frame skip otherwise).
 							bumpFlowerTextFrameEpoch();
 						});
+						}
 					});
 				};
 

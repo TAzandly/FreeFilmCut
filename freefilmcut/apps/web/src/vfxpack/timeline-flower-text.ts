@@ -35,6 +35,7 @@ import {
 	getCachedLocalFontUrl,
 	looksLikeFontUrlOrPackPath,
 } from "@/fonts/local-fonts";
+import { parseTextAlign } from "@/text/align";
 
 export { FCC_DEFAULT_TROIKA_FONT, getDefaultTroikaFont };
 export { looksLikeFontUrlOrPackPath };
@@ -664,10 +665,10 @@ export function resolveTimelineFlowerTextProps({
 
 /** Build fccUI for getEffectiveFlowerStyle / Troika sync. */
 export function timelinePropsToFccUI(props: TimelineFlowerTextProps) {
-	const align =
-		props.textAlign === "left" || props.textAlign === "right"
-			? props.textAlign
-			: "center";
+	const align = parseTextAlign({
+		value: props.textAlign,
+		fallback: "center",
+	});
 	return {
 		type: "text" as const,
 		text: props.content,

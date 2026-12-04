@@ -30,9 +30,11 @@ import {
 	collectFlowerTexturePaths,
 } from './FlowerStyle.js?v=fcc-ui-210';
 import { textureForRenderTextureUuid } from '../media/FccVideo.js?v=fcc-ui-210';
+import { layoutVerticalText } from './vertical-layout.js?v=fcc-ui-210';
 
 
 export const FCC_TEXT_MESH = '__fccText';
+export const FCC_VERTICAL_COLUMN_SUFFIX = '__vcol';
 export const FCC_TEXT_SHADOW = '__fccTextShadow';
 export const FCC_FLOWER_PREFIX = '__fccFlower_';
 export const FCC_FLOWER_FACE = '__fccFlower_face';
@@ -563,11 +565,90 @@ export async function flushUITextFontsToProject( editor ) {
 
 }
 
+function isVerticalAlign( align ) {
+
+	return align === 'vertical-left' || align === 'vertical-center' || align === 'vertical-right';
+
+}
+
+function verticalBlockHorizontalAlignJs( align ) {
+
+	if ( align === 'vertical-left' ) return 'left';
+	if ( align === 'vertical-right' ) return 'right';
+	return 'center';
+
+}
+
 function mapAnchorX( align ) {
 
+	if ( isVerticalAlign( align ) ) align = verticalBlockHorizontalAlignJs( align );
 	if ( align === 'left' ) return 'left';
 	if ( align === 'right' ) return 'right';
 	return 'center';
+
+}
+
+function layoutUiVertical( ui, rect ) {
+
+	if ( ! isVerticalAlign( ui.align ) ) return null;
+	const fontSize = Number( ui.fontSize ) > 0 ? Number( ui.fontSize ) : 48;
+	const letterSpacing = Number( ui.letterSpacing ) || 0;
+	const lineHeight = Number( ui.lineHeight ) > 0 ? Number( ui.lineHeight ) : 1.2;
+	const columnGap = Math.max( 0, ( lineHeight - 1 ) * fontSize );
+	const maxColumnHeight = rect && rect.h > 0
+		? rect.h
+		: ( ui.sizeDelta && ui.sizeDelta[ 1 ] ) || fontSize * 3;
+	return layoutVerticalText( {
+		text: ui.text != null ? String( ui.text ) : '',
+		fontSize,
+		letterSpacing,
+		columnGap,
+		maxColumnHeight,
+		blockAlign: ui.align,
+	} );
+
+}
+
+function verticalColumnChildName( passName, colIndex ) {
+
+	return colIndex === 0 ? passName : passName + FCC_VERTICAL_COLUMN_SUFFIX + colIndex;
+
+}
+
+function applyVerticalColumnToTroika( troika, ui, col, layout ) {
+
+	const fontSize = Number( ui.fontSize ) > 0 ? Number( ui.fontSize ) : 48;
+	const letterSpacing = Number( ui.letterSpacing ) || 0;
+	troika.text = col.chars.join( '\n' );
+	troika.textAlign = 'center';
+	troika.letterSpacing = 0;
+	troika.lineHeight = ( fontSize + letterSpacing ) / fontSize;
+	troika.anchorX = mapAnchorX( ui.align );
+	troika.anchorY = 'top';
+	troika.maxWidth = 1e6;
+	const blockTopY = layout.height / 2;
+	const ox = troika.position.x;
+	const oy = troika.position.y;
+	const oz = troika.position.z;
+	troika.position.set( col.x + ox, blockTopY + oy, oz );
+
+}
+
+function removeVerticalColumnChildren( group, passName ) {
+
+	const prefix = passName + FCC_VERTICAL_COLUMN_SUFFIX;
+	for ( let i = group.children.length - 1; i >= 0; i -- ) {
+
+		const c = group.children[ i ];
+		if ( ! c || ! c.name || c.name.indexOf( prefix ) !== 0 ) continue;
+		group.remove( c );
+		try {
+
+			if ( typeof c.dispose === 'function' ) c.dispose();
+
+		} catch ( e ) { /* ignore */ }
+
+	}
 
 }
 
@@ -599,22 +680,37 @@ function baseLayoutOnTroika( troika, ui, rect ) {
 	const fontSize = Number( ui.fontSize ) > 0 ? Number( ui.fontSize ) : 48;
 	const align = ui.align || 'center';
 	const vAlign = ui.verticalAlign || 'middle';
+	const vertical = isVerticalAlign( align );
 
 	troika.font = resolveFontUrl( ui );
 	troika.fontSize = fontSize;
 	if ( troika.sdfGlyphSize == null || troika.sdfGlyphSize < 256 ) troika.sdfGlyphSize = 256;
 	troika.gpuAccelerateSDF = false; // Troika default true is experimental; CJK stems were gappy so force JS SDF.
 	troika.anchorX = mapAnchorX( align );
-	troika.anchorY = mapAnchorY( vAlign );
-	troika.textAlign = align === 'left' || align === 'right' || align === 'justify'
-		? align
-		: 'center';
-	troika.letterSpacing = Number( ui.letterSpacing ) || 0;
-	troika.lineHeight = Number( ui.lineHeight ) > 0 ? Number( ui.lineHeight ) : 1.2;
-	troika.maxWidth = rect && rect.w > 0 ? rect.w : ( ui.sizeDelta && ui.sizeDelta[ 0 ] ) || 400;
-	troika.overflowWrap = 'break-word';
+	if ( vertical ) {
+
+		troika.anchorY = 'top';
+		troika.textAlign = 'center';
+		troika.letterSpacing = 0;
+		troika.lineHeight = ( fontSize + ( Number( ui.letterSpacing ) || 0 ) ) / fontSize;
+		troika.maxWidth = 1e6;
+		troika.overflowWrap = 'normal';
+		troika.text = '';
+
+	} else {
+
+		troika.anchorY = mapAnchorY( vAlign );
+		troika.textAlign = align === 'left' || align === 'right' || align === 'justify'
+			? align
+			: 'center';
+		troika.letterSpacing = Number( ui.letterSpacing ) || 0;
+		troika.lineHeight = Number( ui.lineHeight ) > 0 ? Number( ui.lineHeight ) : 1.2;
+		troika.maxWidth = rect && rect.w > 0 ? rect.w : ( ui.sizeDelta && ui.sizeDelta[ 0 ] ) || 400;
+		troika.overflowWrap = 'break-word';
+		troika.text = ui.text != null ? String( ui.text ) : '';
+
+	}
 	troika.frustumCulled = false;
-	troika.text = ui.text != null ? String( ui.text ) : '';
 
 }
 
@@ -2534,6 +2630,7 @@ function flowerSyncSignature( ui, rect, mode, style ) {
 		shadowWidth: 1, // fcc-ui-108 shadow dilate/width
 		cjkOpaqueAlphaTest: 0, // fcc-ui-108 drop hard alphaTest; restore SDF AA
 		shadowNestedStrokes: 1, // fcc-ui-108 Path1: strokes on shadow pass
+		verticalTroikaColumns: 1,
 		style, w, h, mode,
 	} );
 
@@ -2637,6 +2734,7 @@ export function syncUITextContent( group, rect = null ) {
 
 
 	const passes = buildFlowerPasses( style );
+	const vLayout = layoutUiVertical( ui, rect );
 	const existing = {};
 	for ( let i = 0; i < group.children.length; i ++ ) {
 
@@ -2646,6 +2744,19 @@ export function syncUITextContent( group, rect = null ) {
 	}
 
 	const keep = new Set( passes.map( ( p ) => p.name ) );
+	if ( vLayout ) {
+
+		for ( let pi = 0; pi < passes.length; pi ++ ) {
+
+			for ( let ci = 1; ci < vLayout.columns.length; ci ++ ) {
+
+				keep.add( verticalColumnChildName( passes[ pi ].name, ci ) );
+
+			}
+
+		}
+
+	}
 	for ( const name of Object.keys( existing ) ) {
 
 		if ( name === FCC_TEXT_MESH || name === FCC_TEXT_SHADOW
@@ -2704,121 +2815,185 @@ export function syncUITextContent( group, rect = null ) {
 		const faceHidden = pass.kind === 'face' && pass.layer && pass.layer.visible === false;
 		const shadowCarrierHidden = pass.kind === 'shadow' && pass.layer
 			&& ( pass.layer.alpha != null ? Number( pass.layer.alpha ) : 1 ) <= 1e-4;
-		mesh.visible = ! hideOrig && ! faceHidden && ! shadowCarrierHidden;
+		const passVisible = ! hideOrig && ! faceHidden && ! shadowCarrierHidden;
+		mesh.visible = passVisible;
+
+		const columnMeshes = [ mesh ];
+		if ( vLayout && vLayout.columns.length > 0 ) {
+
+			applyVerticalColumnToTroika( mesh, ui, vLayout.columns[ 0 ], vLayout );
+			for ( let ci = 1; ci < vLayout.columns.length; ci ++ ) {
+
+				const colName = verticalColumnChildName( pass.name, ci );
+				let colMesh = existing[ colName ];
+				if ( ! colMesh || ! colMesh.sync ) {
+
+					if ( colMesh ) {
+
+						group.remove( colMesh );
+						try {
+
+							if ( typeof colMesh.dispose === 'function' ) colMesh.dispose();
+
+						} catch ( e ) { /* ignore */ }
+
+					}
+
+					colMesh = makeTroika( colName );
+					existing[ colName ] = colMesh;
+
+				}
+				if ( colMesh.parent === group ) group.remove( colMesh );
+				group.add( colMesh );
+				applyFlowerPass( colMesh, ui, rect, pass, z, mode );
+				applyVerticalColumnToTroika( colMesh, ui, vLayout.columns[ ci ], vLayout );
+				colMesh.layers.mask = group.layers.mask;
+				if ( pass.kind !== 'face' ) colMesh.raycast = function () {};
+				else colMesh.raycast = THREE.Mesh.prototype.raycast;
+				colMesh.visible = passVisible;
+				columnMeshes.push( colMesh );
+
+			}
+			for ( let ci = vLayout.columns.length; ; ci ++ ) {
+
+				const extraName = verticalColumnChildName( pass.name, ci );
+				const extra = existing[ extraName ];
+				if ( ! extra ) break;
+				group.remove( extra );
+				try {
+
+					if ( typeof extra.dispose === 'function' ) extra.dispose();
+
+				} catch ( e ) { /* ignore */ }
+				delete existing[ extraName ];
+
+			}
+
+		} else {
+
+			removeVerticalColumnChildren( group, pass.name );
+
+		}
 
 		const passMode = mode;
-		mesh.sync( () => {
+		for ( let mi = 0; mi < columnMeshes.length; mi ++ ) {
 
-			if ( pass.kind === 'face' || pass.kind === 'stroke'
-				|| pass.kind === 'shadow' || pass.kind === 'inner' ) {
+			const syncMesh = columnMeshes[ mi ];
+			syncMesh.sync( () => {
 
-				const content = pass.layer && pass.layer.content;
-				const layerA = pass.layer && pass.layer.alpha;
-				if ( content ) {
+				if ( pass.kind === 'face' || pass.kind === 'stroke'
+					|| pass.kind === 'shadow' || pass.kind === 'inner' ) {
 
-					// Re-apply after sync so solid/texture recover and gradient can wrap a real Troika mat
-					const authoredExpand = (
-						( pass.kind === 'stroke' && pass.layer && pass.layer.side !== 'inner' )
-						|| pass.kind === 'shadow'
-						|| pass.kind === 'inner'
-					) ? Math.max( 0, Number( pass.layer.width ) || 0 ) : 0;
-					const stContentSync = normalizeFillContent( content );
-					const stDerivedSync = stContentSync.renderType === 'gradient' || stContentSync.renderType === 'texture';
-					// Blurred shadow: width lives in outlineWidth, not SDF expand.
-					const softShadowSync = ( pass.kind === 'shadow' || pass.kind === 'inner' )
-						&& Math.max( 0, Number( pass.layer && pass.layer.diffuse ) || 0 ) > 1e-5;
-					const syncExpand = softShadowSync ? 0 : authoredExpand + boldExpandForUi( ui );
-					// Inner stroke only: hollow fill. Outer stroke paints full underlay (like shadow).
-					if ( pass.kind === 'stroke' && pass.layer && pass.layer.side === 'inner' && stDerivedSync ) {
-						markTroikaHollowFill( mesh, true );
-					}
-					if ( pass.kind === 'stroke' && pass.layer && pass.layer.side !== 'inner' ) {
-						mesh.outlineWidth = 0;
-						mesh.outlineOpacity = 0;
-						mesh.outlineBlur = 0;
-					}
-					applyContentToTroika( mesh, content, layerA, passMode, syncExpand );
-					applyTroikaItalicShear( mesh, isFccItalic( ui ) );
-					if ( pass.kind === 'stroke' && pass.layer && pass.layer.side === 'inner' ) {
-						const w = Math.max( 0, Number( pass.layer.width ) || 0 );
-						mesh.outlineWidth = 0;
-						mesh.outlineOpacity = 0;
-						mesh.strokeWidth = w;
-						mesh.strokeColor = stDerivedSync ? '#ffffff' : colorToTroika( contentPrimaryColor( content ) );
-						mesh.strokeOpacity = layerA != null ? Number( layerA ) : 1;
-						markTroikaHollowFill( mesh, true );
-					} else if ( pass.kind === 'stroke' && pass.layer && pass.layer.side !== 'inner' ) {
-						mesh.outlineWidth = 0;
-						mesh.outlineOpacity = 0;
-						mesh.outlineBlur = 0;
-						if ( stDerivedSync ) mesh.color = '#ffffff';
-						markTroikaHollowFill( mesh, false );
-						if ( pass.shadowParent ) {
-							mesh.position.set(
-								Number( pass.shadowParent.offsetX ) || 0,
-								Number( pass.shadowParent.offsetY ) || 0,
-								mesh.position.z
-							);
+					const content = pass.layer && pass.layer.content;
+					const layerA = pass.layer && pass.layer.alpha;
+					if ( content ) {
+
+						const authoredExpand = (
+							( pass.kind === 'stroke' && pass.layer && pass.layer.side !== 'inner' )
+							|| pass.kind === 'shadow'
+							|| pass.kind === 'inner'
+						) ? Math.max( 0, Number( pass.layer.width ) || 0 ) : 0;
+						const stContentSync = normalizeFillContent( content );
+						const stDerivedSync = stContentSync.renderType === 'gradient' || stContentSync.renderType === 'texture';
+						const softShadowSync = ( pass.kind === 'shadow' || pass.kind === 'inner' )
+							&& Math.max( 0, Number( pass.layer && pass.layer.diffuse ) || 0 ) > 1e-5;
+						const syncExpand = softShadowSync ? 0 : authoredExpand + boldExpandForUi( ui );
+						if ( pass.kind === 'stroke' && pass.layer && pass.layer.side === 'inner' && stDerivedSync ) {
+							markTroikaHollowFill( syncMesh, true );
 						}
-					} else if ( pass.kind === 'shadow' && pass.layer ) {
-						const blurSync = Math.max( 0, Number( pass.layer.diffuse ) || 0 );
-						mesh.outlineWidth = blurSync > 1e-5
-							? Math.max( 0, Number( pass.layer.width ) || 0 ) + boldExpandForUi( ui )
-							: 0;
-						mesh.outlineBlur = blurSync;
-						mesh.outlineOpacity = layerA != null ? Number( layerA ) : 1;
-						mesh.outlineColor = stDerivedSync
-							? '#ffffff'
-							: colorToTroika( contentPrimaryColor( content ) );
-						markTroikaHollowFill( mesh, blurSync > 1e-5 );
-						mesh.visible = ! hideOrig && ( layerA != null ? Number( layerA ) : 1 ) > 1e-4;
-					}
-					if ( pass.kind === 'face' ) {
-						ensureFaceStencilWrite( mesh );
-						mesh.visible = ! hideOrig && !( pass.layer && pass.layer.visible === false );
-					} else if ( pass.kind !== 'inner' ) {
-						clearStencilState( mesh );
-					}
-					if ( pass.kind === 'inner' ) {
-						const sh = pass.layer || {};
-						const ox = Number( sh.offsetX ) || 0;
-						const oy = Number( sh.offsetY ) || 0;
-						const col = contentPrimaryColor( content );
-						const blurSync = Math.max( 0, Number( sh.diffuse ) || 0 );
-						mesh.outlineColor = colorToTroika( col );
-						mesh.outlineOpacity = layerA != null ? Number( layerA ) : 1;
-						mesh.outlineBlur = blurSync;
-						mesh.outlineWidth = blurSync > 1e-5
-							? Math.max( 0, Number( sh.width ) || 0 ) + boldExpandForUi( ui )
-							: 0;
-						markTroikaHollowFill( mesh, blurSync > 1e-5 );
-						mesh.position.set( ox, oy, mesh.position.z );
-						applyInnerShadowFaceMask( mesh, group, passMode );
+						if ( pass.kind === 'stroke' && pass.layer && pass.layer.side !== 'inner' ) {
+							syncMesh.outlineWidth = 0;
+							syncMesh.outlineOpacity = 0;
+							syncMesh.outlineBlur = 0;
+						}
+						applyContentToTroika( syncMesh, content, layerA, passMode, syncExpand );
+						applyTroikaItalicShear( syncMesh, isFccItalic( ui ) );
+						if ( pass.kind === 'stroke' && pass.layer && pass.layer.side === 'inner' ) {
+							const w = Math.max( 0, Number( pass.layer.width ) || 0 );
+							syncMesh.outlineWidth = 0;
+							syncMesh.outlineOpacity = 0;
+							syncMesh.strokeWidth = w;
+							syncMesh.strokeColor = stDerivedSync ? '#ffffff' : colorToTroika( contentPrimaryColor( content ) );
+							syncMesh.strokeOpacity = layerA != null ? Number( layerA ) : 1;
+							markTroikaHollowFill( syncMesh, true );
+						} else if ( pass.kind === 'stroke' && pass.layer && pass.layer.side !== 'inner' ) {
+							syncMesh.outlineWidth = 0;
+							syncMesh.outlineOpacity = 0;
+							syncMesh.outlineBlur = 0;
+							if ( stDerivedSync ) syncMesh.color = '#ffffff';
+							markTroikaHollowFill( syncMesh, false );
+							if ( pass.shadowParent ) {
+								const col = vLayout && vLayout.columns[ mi ]
+									? vLayout.columns[ mi ]
+									: { x: 0 };
+								const blockTopY = vLayout ? vLayout.height / 2 : 0;
+								syncMesh.position.set(
+									col.x + ( Number( pass.shadowParent.offsetX ) || 0 ),
+									blockTopY + ( Number( pass.shadowParent.offsetY ) || 0 ),
+									syncMesh.position.z
+								);
+							}
+						} else if ( pass.kind === 'shadow' && pass.layer ) {
+							const blurSync = Math.max( 0, Number( pass.layer.diffuse ) || 0 );
+							syncMesh.outlineWidth = blurSync > 1e-5
+								? Math.max( 0, Number( pass.layer.width ) || 0 ) + boldExpandForUi( ui )
+								: 0;
+							syncMesh.outlineBlur = blurSync;
+							syncMesh.outlineOpacity = layerA != null ? Number( layerA ) : 1;
+							syncMesh.outlineColor = stDerivedSync
+								? '#ffffff'
+								: colorToTroika( contentPrimaryColor( content ) );
+							markTroikaHollowFill( syncMesh, blurSync > 1e-5 );
+							syncMesh.visible = ! hideOrig && ( layerA != null ? Number( layerA ) : 1 ) > 1e-4;
+						}
+						if ( pass.kind === 'face' ) {
+							ensureFaceStencilWrite( syncMesh );
+							syncMesh.visible = ! hideOrig && !( pass.layer && pass.layer.visible === false );
+						} else if ( pass.kind !== 'inner' ) {
+							clearStencilState( syncMesh );
+						}
+						if ( pass.kind === 'inner' ) {
+							const sh = pass.layer || {};
+							const ox = Number( sh.offsetX ) || 0;
+							const oy = Number( sh.offsetY ) || 0;
+							const col = contentPrimaryColor( content );
+							const blurSync = Math.max( 0, Number( sh.diffuse ) || 0 );
+							syncMesh.outlineColor = colorToTroika( col );
+							syncMesh.outlineOpacity = layerA != null ? Number( layerA ) : 1;
+							syncMesh.outlineBlur = blurSync;
+							syncMesh.outlineWidth = blurSync > 1e-5
+								? Math.max( 0, Number( sh.width ) || 0 ) + boldExpandForUi( ui )
+								: 0;
+							markTroikaHollowFill( syncMesh, blurSync > 1e-5 );
+							const colLayout = vLayout && vLayout.columns[ mi ] ? vLayout.columns[ mi ] : { x: 0 };
+							const blockTopY = vLayout ? vLayout.height / 2 : 0;
+							syncMesh.position.set( colLayout.x + ox, blockTopY + oy, syncMesh.position.z );
+							applyInnerShadowFaceMask( syncMesh, group, passMode );
+						}
+
+					} else {
+
+						tuneMaterial( syncMesh, passMode );
+
 					}
 
 				} else {
 
-					tuneMaterial( mesh, passMode );
+					tuneMaterial( syncMesh, passMode );
 
 				}
 
-			} else {
+				if ( pass.kind === 'face' && ! syncMesh.textRenderInfo ) {
 
-				tuneMaterial( mesh, passMode );
+					console.warn( '[FreeFilmCut] Troika text sync finished without textRenderInfo; font may have failed to load:', fontUrl );
 
-			}
+				}
 
-			if ( pass.kind === 'face' && ! mesh.textRenderInfo ) {
+				requestFlowerViewportRefresh();
 
-				console.warn( '[FreeFilmCut] Troika text sync finished without textRenderInfo; font may have failed to load:', fontUrl );
+			} );
 
-			}
-
-			// Troika sync + material derives finish after the sidebar's sceneGraphChanged
-			// render — request another frame so 贴图/描边 show without needing a nudge.
-			requestFlowerViewportRefresh();
-
-		} );
+		}
 
 	}
 

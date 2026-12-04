@@ -214,6 +214,7 @@ import {
 	looksLikeFontUrlOrPackPath,
 } from "@/vfxpack/timeline-flower-text";
 import { bumpFlowerTextFrameEpoch } from "@/vfxpack/flower-text-epoch";
+import { isVerticalTextAlign, parseTextAlign } from "@/text/align";
 import {
 	isFlowerPackCatalogLoaded,
 	loadFlowerPackCatalog,
@@ -3593,10 +3594,10 @@ class ThreeCompositor {
 			ui.text = props.content;
 			ui.fontSize = props.scaledFontSize;
 			ui.color = props.color;
-			ui.align =
-				props.textAlign === "left" || props.textAlign === "right"
-					? props.textAlign
-					: "center";
+			ui.align = parseTextAlign({
+				value: props.textAlign,
+				fallback: "center",
+			});
 			ui.bold = props.fontWeight === "bold";
 			(ui as { italic?: boolean }).italic = props.fontStyle === "italic";
 			(ui as { fontStyle?: string }).fontStyle =
@@ -3638,9 +3639,15 @@ class ThreeCompositor {
 				obj.userData as { __fccSyncText?: (r: { w: number; h: number }) => void }
 			).__fccSyncText;
 			if (sync) {
+				const textAlign = parseTextAlign({
+					value: props.textAlign,
+					fallback: "center",
+				});
 				sync({
 					w: Math.max(1, props.canvasWidth * 0.9),
-					h: Math.max(1, props.scaledFontSize * 3),
+					h: isVerticalTextAlign(textAlign)
+						? Math.max(1, props.canvasHeight * 0.9)
+						: Math.max(1, props.scaledFontSize * 3),
 				});
 			}
 		});
