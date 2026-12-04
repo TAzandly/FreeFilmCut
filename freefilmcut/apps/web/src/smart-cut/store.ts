@@ -1,5 +1,7 @@
 import { create } from "zustand";
+import { splitParagraphs } from "@/smart-cut/build-transcript";
 import type { SmartCutToken, SmartCutParagraph } from "./types";
+import type { TranscriptionSegment } from "@/transcription/types";
 
 type Target = { trackId: string; elementId: string; mediaId: string; trimKey: string };
 
@@ -10,18 +12,25 @@ type SmartCutState = {
 	error: string | null;
 	tokens: SmartCutToken[];
 	paragraphs: SmartCutParagraph[];
+	/** ASR segments from the same path as Captions panel; drives paragraph breaks. */
+	segments: TranscriptionSegment[] | null;
 	selectedIds: Set<string>;
 	searchQuery: string;
+	/** Text track created by Auto captions; replaced on re-sync / delete rebuild. */
+	captionTrackId: string | null;
 	openFor: (target: Target) => void;
 	close: () => void;
 	setAnalysis: (args: {
 		tokens: SmartCutToken[];
-		paragraphs: SmartCutParagraph[];
+		segments?: TranscriptionSegment[] | null;
+		/** Ignored — paragraphs are rebuilt from tokens + segments. */
+		paragraphs?: SmartCutParagraph[];
 	}) => void;
 	setStatus: (status: SmartCutState["status"], error?: string | null) => void;
 	setSelectedIds: (ids: Set<string>) => void;
 	setSearchQuery: (q: string) => void;
 	updateTargetElementId: (elementId: string) => void;
+	setCaptionTrackId: (captionTrackId: string | null) => void;
 };
 
 export const useSmartCutStore = create<SmartCutState>((set) => ({
@@ -31,8 +40,10 @@ export const useSmartCutStore = create<SmartCutState>((set) => ({
 	error: null,
 	tokens: [],
 	paragraphs: [],
+	segments: null,
 	selectedIds: new Set(),
 	searchQuery: "",
+	captionTrackId: null,
 	openFor: (target) =>
 		set({
 			isOpen: true,
@@ -41,8 +52,10 @@ export const useSmartCutStore = create<SmartCutState>((set) => ({
 			error: null,
 			tokens: [],
 			paragraphs: [],
+			segments: null,
 			selectedIds: new Set(),
 			searchQuery: "",
+			captionTrackId: null,
 		}),
 	close: () =>
 		set({
@@ -52,11 +65,19 @@ export const useSmartCutStore = create<SmartCutState>((set) => ({
 			error: null,
 			tokens: [],
 			paragraphs: [],
+			segments: null,
 			selectedIds: new Set(),
 			searchQuery: "",
+			captionTrackId: null,
 		}),
-	setAnalysis: ({ tokens, paragraphs }) =>
-		set({ tokens, paragraphs, status: "ready", error: null }),
+	setAnalysis: ({ tokens, segments = null }) =>
+		set({
+			tokens,
+			segments,
+			paragraphs: splitParagraphs({ tokens, segments }),
+			status: "ready",
+			error: null,
+		}),
 	setStatus: (status, error = null) => set({ status, error }),
 	setSelectedIds: (selectedIds) => set({ selectedIds: new Set(selectedIds) }),
 	setSearchQuery: (searchQuery) => set({ searchQuery }),
@@ -66,4 +87,5 @@ export const useSmartCutStore = create<SmartCutState>((set) => ({
 				? { target: { ...state.target, elementId } }
 				: state,
 		),
+	setCaptionTrackId: (captionTrackId) => set({ captionTrackId }),
 }));

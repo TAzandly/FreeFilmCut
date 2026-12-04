@@ -5,10 +5,14 @@ import {
 	type Command,
 } from "@/commands";
 import type { EditorCore } from "@/core";
-import { localSecToTimelineTicks } from "@/smart-cut/time";
+import {
+	getContiguousMediaChain,
+	getMediaChainDurationSec,
+	splitVirtualRangeAcrossChain,
+} from "@/smart-cut/media-chain";
 import { applyRippleAdjustments, computeRippleAdjustments } from "@/ripple";
 import type { TimelineElement, TimelineTrack } from "@/timeline";
-import { roundMediaTime, TICKS_PER_SECOND } from "@/wasm";
+import { TICKS_PER_SECOND } from "@/wasm";
 
 /** Runs one timeline command with ripple, without adding a history entry. */
 function runSmartCutCommand({
@@ -146,8 +150,15 @@ export function applySmartCutDeletes({
 		return { survivingElementId: null };
 	}
 
-	const anchorStartTime = initialElement.startTime;
-	const clipDurationSec = initialElement.duration / TICKS_PER_SECOND;
+	const initialChain = getContiguousMediaChain({
+		track,
+		mediaId,
+		elementId,
+	});
+	const clipDurationSec =
+		initialChain.length > 0
+			? getMediaChainDurationSec({ chain: initialChain })
+			: initialElement.duration / TICKS_PER_SECOND;
 	const plan = planClipDeletes({
 		clipDurationSec,
 		ranges: rangesLocalSec,
@@ -161,19 +172,6 @@ export function applySmartCutDeletes({
 	const appliedCommands: Command[] = [];
 	try {
 		for (const { localStart, localEnd } of plan) {
-			const cutStartTicks = roundMediaTime({
-				time: localSecToTimelineTicks({
-					localSec: localStart,
-					elementStartTime: anchorStartTime,
-				}),
-			});
-			const cutEndTicks = roundMediaTime({
-				time: localSecToTimelineTicks({
-					localSec: localEnd,
-					elementStartTime: anchorStartTime,
-				}),
-			});
-
 			const currentTrack = editor.timeline.getTrackById({ trackId });
 			if (!currentTrack) {
 				throw new Error(
@@ -181,79 +179,118 @@ export function applySmartCutDeletes({
 				);
 			}
 
-			const element = findElementCoveringTimelineRange({
+			const chain = getContiguousMediaChain({
 				track: currentTrack,
 				mediaId,
-				cutStartTicks,
-				cutEndTicks,
+				elementId:
+					findLeftmostSurvivor({ track: currentTrack, mediaId })?.id ??
+					elementId,
 			});
-			if (!element) {
+			if (chain.length === 0) {
+				throw new Error(
+					`Smart cut delete failed: no media chain for "${mediaId}" on track "${trackId}"`,
+				);
+			}
+
+			const segmentCuts = splitVirtualRangeAcrossChain({
+				chain,
+				localStart,
+				localEnd,
+			});
+			if (segmentCuts.length === 0) {
 				throw new Error(
 					`Smart cut delete failed: no clip segment covers ${localStart.toFixed(3)}s–${localEnd.toFixed(3)}s on track "${trackId}"`,
 				);
 			}
 
-			const isHead = localStart <= RANGE_EPSILON_SEC;
-			const isTail = localEnd >= clipDurationSec - RANGE_EPSILON_SEC;
-
-			if (isHead) {
-				const splitCommand = new SplitElementsCommand({
-					elements: [{ trackId, elementId: element.id }],
-					splitTime: cutEndTicks,
-				});
-				runSmartCutCommand({ editor, command: splitCommand });
-				appliedCommands.push(splitCommand);
-
-				const deleteCommand = new DeleteElementsCommand({
-					elements: [{ trackId, elementId: element.id }],
-				});
-				runSmartCutCommand({ editor, command: deleteCommand });
-				appliedCommands.push(deleteCommand);
-			} else if (isTail) {
-				const splitCommand = new SplitElementsCommand({
-					elements: [{ trackId, elementId: element.id }],
-					splitTime: cutStartTicks,
-				});
-				runSmartCutCommand({ editor, command: splitCommand });
-				appliedCommands.push(splitCommand);
-
-				const rightId = splitCommand.getRightSideElements()[0]?.elementId;
-				if (!rightId) {
+			// Delete back-to-front within this virtual range so later segments stay valid.
+			for (const cut of [...segmentCuts].reverse()) {
+				const covering =
+					findElementCoveringTimelineRange({
+						track: editor.timeline.getTrackById({ trackId }) ?? currentTrack,
+						mediaId,
+						cutStartTicks: cut.cutStartTicks,
+						cutEndTicks: cut.cutEndTicks,
+					}) ??
+					(editor.timeline.getTrackById({ trackId }) ?? currentTrack).elements.find(
+						(el) => el.id === cut.elementId,
+					);
+				if (!covering) {
 					throw new Error(
-						`Smart cut delete failed: tail split at ${localStart.toFixed(3)}s did not produce a right segment`,
+						`Smart cut delete failed: segment ${cut.elementId} missing for ${localStart.toFixed(3)}s–${localEnd.toFixed(3)}s`,
 					);
 				}
-				const deleteCommand = new DeleteElementsCommand({
-					elements: [{ trackId, elementId: rightId }],
-				});
-				runSmartCutCommand({ editor, command: deleteCommand });
-				appliedCommands.push(deleteCommand);
-			} else {
-				const endSplitCommand = new SplitElementsCommand({
-					elements: [{ trackId, elementId: element.id }],
-					splitTime: cutEndTicks,
-				});
-				runSmartCutCommand({ editor, command: endSplitCommand });
-				appliedCommands.push(endSplitCommand);
 
-				const startSplitCommand = new SplitElementsCommand({
-					elements: [{ trackId, elementId: element.id }],
-					splitTime: cutStartTicks,
-				});
-				runSmartCutCommand({ editor, command: startSplitCommand });
-				appliedCommands.push(startSplitCommand);
+				const isHead = cut.localStartOnElement <= RANGE_EPSILON_SEC;
+				const isTail =
+					cut.localEndOnElement >= cut.elementDurationSec - RANGE_EPSILON_SEC;
 
-				const middleId = startSplitCommand.getRightSideElements()[0]?.elementId;
-				if (!middleId) {
-					throw new Error(
-						`Smart cut delete failed: middle cut ${localStart.toFixed(3)}s–${localEnd.toFixed(3)}s did not produce a segment to delete`,
-					);
+				if (isHead && isTail) {
+					const deleteCommand = new DeleteElementsCommand({
+						elements: [{ trackId, elementId: covering.id }],
+					});
+					runSmartCutCommand({ editor, command: deleteCommand });
+					appliedCommands.push(deleteCommand);
+				} else if (isHead) {
+					const splitCommand = new SplitElementsCommand({
+						elements: [{ trackId, elementId: covering.id }],
+						splitTime: cut.cutEndTicks,
+					});
+					runSmartCutCommand({ editor, command: splitCommand });
+					appliedCommands.push(splitCommand);
+
+					const deleteCommand = new DeleteElementsCommand({
+						elements: [{ trackId, elementId: covering.id }],
+					});
+					runSmartCutCommand({ editor, command: deleteCommand });
+					appliedCommands.push(deleteCommand);
+				} else if (isTail) {
+					const splitCommand = new SplitElementsCommand({
+						elements: [{ trackId, elementId: covering.id }],
+						splitTime: cut.cutStartTicks,
+					});
+					runSmartCutCommand({ editor, command: splitCommand });
+					appliedCommands.push(splitCommand);
+
+					const rightId = splitCommand.getRightSideElements()[0]?.elementId;
+					if (!rightId) {
+						throw new Error(
+							`Smart cut delete failed: tail split at ${localStart.toFixed(3)}s did not produce a right segment`,
+						);
+					}
+					const deleteCommand = new DeleteElementsCommand({
+						elements: [{ trackId, elementId: rightId }],
+					});
+					runSmartCutCommand({ editor, command: deleteCommand });
+					appliedCommands.push(deleteCommand);
+				} else {
+					const endSplitCommand = new SplitElementsCommand({
+						elements: [{ trackId, elementId: covering.id }],
+						splitTime: cut.cutEndTicks,
+					});
+					runSmartCutCommand({ editor, command: endSplitCommand });
+					appliedCommands.push(endSplitCommand);
+
+					const startSplitCommand = new SplitElementsCommand({
+						elements: [{ trackId, elementId: covering.id }],
+						splitTime: cut.cutStartTicks,
+					});
+					runSmartCutCommand({ editor, command: startSplitCommand });
+					appliedCommands.push(startSplitCommand);
+
+					const middleId =
+						startSplitCommand.getRightSideElements()[0]?.elementId;
+					if (!middleId) {
+						throw new Error(
+							`Smart cut delete failed: middle cut ${localStart.toFixed(3)}s–${localEnd.toFixed(3)}s did not produce a segment to delete`,
+						);
+					}
+					const deleteCommand = new DeleteElementsCommand({
+						elements: [{ trackId, elementId: middleId }],
+					});
+					runSmartCutCommand({ editor, command: deleteCommand });
+					appliedCommands.push(deleteCommand);
 				}
-				const deleteCommand = new DeleteElementsCommand({
-					elements: [{ trackId, elementId: middleId }],
-				});
-				runSmartCutCommand({ editor, command: deleteCommand });
-				appliedCommands.push(deleteCommand);
 			}
 		}
 

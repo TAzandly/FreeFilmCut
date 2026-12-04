@@ -43,11 +43,24 @@
 
 Web 多轨剪辑，Three.js 合成，观感主要靠资源包：
 
-艺术字 · 文字动画 · 特效 · 滤镜 · 调色 · 抠像 · 遮罩 · 转场 · 贴纸 · **人脸美颜**（磨皮 / 美白 / 大眼 / 瘦脸 / V脸 / 瘦鼻） · **自动字幕**（浏览器端 Whisper）等
+艺术字 · 文字动画 · 特效 · 滤镜 · 调色 · 抠像 · 遮罩 · 转场 · 贴纸 · **人脸美颜**（磨皮 / 美白 / 大眼 / 瘦脸 / V脸 / 瘦鼻） · **自动字幕** · **智能剪口播**（AI clipper）等
 
 美颜在浏览器端完成（MediaPipe 关键点 + DLMV 皮肤分割，GPU warp / 磨皮 / 美白）。本地没有模型时会在首次开启美颜时自动下载，见 [`freefilmcut/apps/web/public/models/beauty/README.md`](freefilmcut/apps/web/public/models/beauty/README.md)。
 
-自动字幕在本地用 Whisper（transformers.js）识别；打开 **Captions** 面板即可生成时间线上的字幕片段。
+### 自动字幕与智能剪口播（需本地 ASR 服务）
+
+**自动字幕（Captions）** 和 **智能剪口播（AI clipper）** 依赖本机部署的 **ASR 转写服务**，不能只靠浏览器内置识别。
+
+1. 安装 **Python 3.12+**
+2. 在仓库根目录启动 / 确保服务就绪：
+
+```bash
+cd freefilmcut && bun run asr:ensure
+```
+
+详细说明见 [`tools/asr-server/README.md`](tools/asr-server/README.md)。健康检查：`http://127.0.0.1:39202/health`
+
+首次运行会创建虚拟环境、安装 Faster Whisper 依赖，并下载模型到 `%LOCALAPPDATA%\FreeFilmCut\`（非 Windows 为 `$HOME/...`）。使用上述功能时请保持 ASR 服务在运行。
 
 ---
 
@@ -81,7 +94,7 @@ Web 多轨剪辑，Three.js 合成，观感主要靠资源包：
 
 ## 协议与免责声明
 
-本仓库包含并依赖多项第三方软件、模型与资源，各自适用**其原有许可证**（例如 OpenCut / three.js 的 MIT、MediaPipe 的 Apache-2.0、Whisper / transformers.js 相关模型条款，以及美颜 DLMV 皮肤模型的 **GPL-3.0** 等）。请查阅对应 LICENSE 与模型说明。
+本仓库包含并依赖多项第三方软件、模型与资源，各自适用**其原有许可证**（例如 OpenCut / three.js 的 MIT、MediaPipe 的 Apache-2.0、Faster Whisper 及相关模型条款，以及美颜 DLMV 皮肤模型的 **GPL-3.0** 等）。请查阅对应 LICENSE 与模型说明。
 
 **商业用途：** 若将本项目（或其捆绑 / 自动下载的依赖）用于商业用途，须**自行审查并遵守**全部适用的许可、署名与再分发要求。
 

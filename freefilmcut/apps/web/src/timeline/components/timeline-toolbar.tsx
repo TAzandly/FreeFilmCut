@@ -53,10 +53,9 @@ import {
 	ReplayIcon,
 	RotateClockwiseIcon,
 	Unlink02Icon,
-	MagicWand05Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { OcRippleIcon } from "@/components/icons";
+import { OcAiClipperIcon, OcRippleIcon } from "@/components/icons";
 import { GraphEditorPopover } from "./graph-editor/popover";
 import { PopoverTrigger } from "@/components/ui/popover";
 import { useGraphEditorController } from "./graph-editor/use-controller";
@@ -162,8 +161,8 @@ function ToolbarLeftSection() {
 		hasMediaId(selectedElement.element) &&
 		!smartCutBlockedByRetime;
 	const smartCutTooltip = smartCutBlockedByRetime
-		? "变速片段暂不支持智能剪口播"
-		: "智能剪口播";
+		? "AI clipper is not available for speed-changed clips"
+		: "AI clipper";
 
 	const handleAction = ({
 		action,
@@ -221,7 +220,7 @@ function ToolbarLeftSection() {
 				/>
 
 				<ToolbarButton
-					icon={<HugeiconsIcon icon={MagicWand05Icon} />}
+					icon={<OcAiClipperIcon size={24} />}
 					tooltip={smartCutTooltip}
 					disabled={!smartCutOpen && !canOpenSmartCut}
 					isActive={smartCutOpen}

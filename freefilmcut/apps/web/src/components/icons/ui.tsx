@@ -402,3 +402,67 @@ export function OcRippleIcon({
 	);
 }
 
+/** CapCut-style AI clipper: scissors + dashed cut arc + spark. */
+export function OcAiClipperIcon({
+	className = "",
+	size = 24,
+	strokeWidth = 1.5,
+}: IconProps) {
+	return (
+		<svg
+			width={size}
+			height={size}
+			viewBox="0 0 24 24"
+			fill="none"
+			xmlns="http://www.w3.org/2000/svg"
+			aria-hidden
+			className={className}
+		>
+			<title>AI clipper</title>
+			<g transform="scale(1 -1) translate(0 -24)">
+				<path
+					d="M5.5 4.5C8.2 3.2 11 3 13.5 4.2C16 5.4 17.8 7.8 18.5 10.5"
+					stroke="currentColor"
+					strokeWidth={strokeWidth}
+					strokeLinecap="round"
+					strokeDasharray="1.6 2.2"
+				/>
+				<circle
+					cx="8.25"
+					cy="10.25"
+					r="2.1"
+					stroke="currentColor"
+					strokeWidth={strokeWidth}
+				/>
+				<circle
+					cx="14.75"
+					cy="10.25"
+					r="2.1"
+					stroke="currentColor"
+					strokeWidth={strokeWidth}
+				/>
+				<path
+					d="M9.9 11.6L6.8 19.2"
+					stroke="currentColor"
+					strokeWidth={strokeWidth}
+					strokeLinecap="round"
+				/>
+				<path
+					d="M14.1 11.6L17.2 19.2"
+					stroke="currentColor"
+					strokeWidth={strokeWidth}
+					strokeLinecap="round"
+				/>
+				<path
+					d="M11.5 12.2L12.5 14.4L11.5 16.6L10.5 14.4Z"
+					fill="currentColor"
+				/>
+				<path
+					d="M5.2 16.2L5.7 17.5L5.2 18.8L3.9 18.3L2.6 18.8L3.1 17.5L2.6 16.2L3.9 16.7Z"
+					fill="currentColor"
+				/>
+			</g>
+		</svg>
+	);
+}
+

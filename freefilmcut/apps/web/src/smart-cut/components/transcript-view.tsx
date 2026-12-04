@@ -3,11 +3,23 @@
 import { Button } from "@/components/ui/button";
 import { useEditor } from "@/editor/use-editor";
 import { applySmartCutDeletes } from "@/smart-cut/apply-deletes";
-import { remapTokensAfterDeletes } from "@/smart-cut/remap-tokens";
+import {
+	getContiguousMediaChain,
+	getMediaChainDurationSec,
+	virtualLocalSecToTimelineTicks,
+} from "@/smart-cut/media-chain";
+import {
+	analysisCacheKey,
+	setCachedAnalysis,
+} from "@/smart-cut/analyze";
+import {
+	remapSegmentsAfterDeletes,
+	remapTokensAfterDeletes,
+} from "@/smart-cut/remap-tokens";
 import { selectionToPaddedRanges } from "@/smart-cut/selection";
-import { localSecToTimelineTicks } from "@/smart-cut/time";
+import { syncSmartCutCaptions } from "@/smart-cut/sync-captions";
 import { useSmartCutStore } from "@/smart-cut/store";
-import type { SmartCutParagraph, SmartCutToken } from "@/smart-cut/types";
+import type { SmartCutToken } from "@/smart-cut/types";
 import { cn } from "@/utils/ui";
 import {
 	ArrowDown01Icon,
@@ -26,12 +38,7 @@ import {
 import { toast } from "sonner";
 import { TICKS_PER_SECOND } from "@/wasm";
 
-const SMART_CUT_PADDING_SEC = 0.04;
-
-function rebuildParagraphs(tokens: SmartCutToken[]): SmartCutParagraph[] {
-	if (tokens.length === 0) return [];
-	return [{ id: "p0", tokenIds: tokens.map((t) => t.id) }];
-}
+	const SMART_CUT_PADDING_SEC = 0.04;
 
 function formatPauseSec(start: number, end: number): string {
 	const sec = end - start;
@@ -58,6 +65,7 @@ export function TranscriptView() {
 	const editor = useEditor();
 	const tokens = useSmartCutStore((s) => s.tokens);
 	const paragraphs = useSmartCutStore((s) => s.paragraphs);
+	const segments = useSmartCutStore((s) => s.segments);
 	const selectedIds = useSmartCutStore((s) => s.selectedIds);
 	const setSelectedIds = useSmartCutStore((s) => s.setSelectedIds);
 	const searchQuery = useSmartCutStore((s) => s.searchQuery);
@@ -65,6 +73,8 @@ export function TranscriptView() {
 	const setAnalysis = useSmartCutStore((s) => s.setAnalysis);
 	const setStatus = useSmartCutStore((s) => s.setStatus);
 	const updateTargetElementId = useSmartCutStore((s) => s.updateTargetElementId);
+	const captionTrackId = useSmartCutStore((s) => s.captionTrackId);
+	const setCaptionTrackId = useSmartCutStore((s) => s.setCaptionTrackId);
 
 	const tokenById = useMemo(() => {
 		const map = new Map<string, SmartCutToken>();
@@ -108,14 +118,15 @@ export function TranscriptView() {
 		(localSec: number) => {
 			if (!target) return;
 			const track = editor.timeline.getTrackById({ trackId: target.trackId });
-			const element = track?.elements.find((el) => el.id === target.elementId);
-			if (!element) return;
-			editor.playback.seek({
-				time: localSecToTimelineTicks({
-					localSec,
-					elementStartTime: element.startTime,
-				}),
+			if (!track) return;
+			const chain = getContiguousMediaChain({
+				track,
+				mediaId: target.mediaId,
+				elementId: target.elementId,
 			});
+			const time = virtualLocalSecToTimelineTicks({ chain, localSec });
+			if (time === null) return;
+			editor.playback.seek({ time });
 		},
 		[editor, target],
 	);
@@ -165,14 +176,9 @@ export function TranscriptView() {
 				return;
 			}
 
+			// Plain click replaces selection; Ctrl/Cmd toggles multi-select above.
 			selectionAnchorRef.current = tokenId;
-			const next = new Set(selectedIds);
-			if (next.has(tokenId)) {
-				next.delete(tokenId);
-			} else {
-				next.add(tokenId);
-			}
-			applySelection(next);
+			applySelection(new Set([tokenId]));
 		},
 		[orderedIds, selectedIds, applySelection],
 	);
@@ -198,12 +204,20 @@ export function TranscriptView() {
 
 		const track = editor.timeline.getTrackById({ trackId: target.trackId });
 		const element = track?.elements.find((el) => el.id === target.elementId);
-		if (!element) {
-			setStatus("error", "片段已不在时间线上");
+		if (!track || !element) {
+			setStatus("error", "Clip is no longer on the timeline");
 			return;
 		}
 
-		const clipDurationSec = element.duration / TICKS_PER_SECOND;
+		const chain = getContiguousMediaChain({
+			track,
+			mediaId: target.mediaId,
+			elementId: target.elementId,
+		});
+		const clipDurationSec =
+			chain.length > 0
+				? getMediaChainDurationSec({ chain })
+				: element.duration / TICKS_PER_SECOND;
 		const ranges = selectionToPaddedRanges({
 			tokens,
 			selectedIds,
@@ -222,21 +236,36 @@ export function TranscriptView() {
 				rangesLocalSec: ranges,
 			});
 
-			const nextTokens = remapTokensAfterDeletes({ tokens, deletedRanges: ranges });
+			const nextTokens = remapTokensAfterDeletes({
+				tokens,
+				deletedRanges: ranges,
+			});
+			const nextSegments = segments
+				? remapSegmentsAfterDeletes({
+						segments,
+						deletedRanges: ranges,
+					})
+				: [];
 			setAnalysis({
 				tokens: nextTokens,
-				paragraphs: rebuildParagraphs(nextTokens),
+				segments: nextSegments,
 			});
+			// Keep analysis cache on the shortened timeline so reopen / Auto
+			// captions cannot resurrect the pre-delete ASR span.
+			setCachedAnalysis(
+				analysisCacheKey({
+					mediaId: target.mediaId,
+					trimKey: target.trimKey,
+				}),
+				{
+					tokens: nextTokens,
+					segments: nextSegments,
+					paragraphs: useSmartCutStore.getState().paragraphs,
+				},
+			);
 			setSelectedIds(new Set());
 
-			const survivorTrack = editor.timeline.getTrackById({
-				trackId: target.trackId,
-			});
-			const survivor =
-				survivorTrack?.elements.find(
-					(el) => el.id === (survivingElementId ?? target.elementId),
-				) ?? element;
-
+			const survivorId = survivingElementId ?? target.elementId;
 			if (
 				survivingElementId &&
 				survivingElementId !== target.elementId
@@ -244,25 +273,52 @@ export function TranscriptView() {
 				updateTargetElementId(survivingElementId);
 			}
 
-			editor.playback.seek({
-				time: localSecToTimelineTicks({
-					localSec: joinLocalSec,
-					elementStartTime: survivor.startTime,
-				}),
+			if (captionTrackId) {
+				const nextCaptionTrackId = syncSmartCutCaptions({
+					editor,
+					trackId: target.trackId,
+					elementId: survivorId,
+					mediaId: target.mediaId,
+					tokens: nextTokens,
+					segments: nextSegments,
+					previousCaptionTrackId: captionTrackId,
+				});
+				setCaptionTrackId(nextCaptionTrackId);
+			}
+
+			const survivorTrack = editor.timeline.getTrackById({
+				trackId: target.trackId,
 			});
+			const survivorChain = survivorTrack
+				? getContiguousMediaChain({
+						track: survivorTrack,
+						mediaId: target.mediaId,
+						elementId: survivorId,
+					})
+				: [];
+			const joinTime = virtualLocalSecToTimelineTicks({
+				chain: survivorChain,
+				localSec: joinLocalSec,
+			});
+			if (joinTime !== null) {
+				editor.playback.seek({ time: joinTime });
+			}
 		} catch (err) {
 			const message =
-				err instanceof Error ? err.message : "删除选中片段失败";
+				err instanceof Error ? err.message : "Failed to delete selection";
 			toast.error(message);
 		}
 	}, [
 		target,
 		selectedIds,
 		tokens,
+		segments,
 		editor,
+		captionTrackId,
 		setAnalysis,
 		setSelectedIds,
 		setStatus,
+		setCaptionTrackId,
 		updateTargetElementId,
 	]);
 
@@ -336,7 +392,7 @@ export function TranscriptView() {
 						isSelected && "bg-primary/15 ring-primary/30 ring-1",
 					)}
 				>
-					[重复]
+					[Repeat]
 				</button>
 			);
 		}
@@ -372,7 +428,7 @@ export function TranscriptView() {
 							variant="ghost"
 							size="icon"
 							className="size-7"
-							aria-label="上一处"
+							aria-label="Previous match"
 							disabled={searchHits.length === 0}
 							onClick={() => goToSearchHit(-1)}
 						>
@@ -383,7 +439,7 @@ export function TranscriptView() {
 							variant="ghost"
 							size="icon"
 							className="size-7"
-							aria-label="下一处"
+							aria-label="Next match"
 							disabled={searchHits.length === 0}
 							onClick={() => goToSearchHit(1)}
 						>
@@ -415,7 +471,7 @@ export function TranscriptView() {
 						onClick={handleDelete}
 					>
 						<HugeiconsIcon icon={Delete02Icon} className="size-4" />
-						删除选中（{selectedIds.size}）
+						Delete selected ({selectedIds.size})
 					</Button>
 				</div>
 			)}

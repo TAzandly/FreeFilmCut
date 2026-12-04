@@ -18,7 +18,7 @@ import type { SubtitleCue, SubtitleStyleOverrides } from "./types";
 
 const SUBTITLE_MAX_WIDTH_RATIO = 0.8;
 const SUBTITLE_BOTTOM_MARGIN_RATIO = 0.05;
-const SUBTITLE_FONT_SIZE = 50;
+const SUBTITLE_FONT_SIZE = 35;
 const MEASUREMENT_CANVAS_SIZE = 4096;
 
 function quoteFontFamily({ fontFamily }: { fontFamily: string }): string {
@@ -261,10 +261,13 @@ export function buildSubtitleTextElement({
 	index,
 	caption,
 	canvasSize,
+	captionStyleGroupId,
 }: {
 	index: number;
 	caption: SubtitleCue;
 	canvasSize: { width: number; height: number };
+	/** Shared id so style edits sync across cues on the same track. */
+	captionStyleGroupId?: string;
 }): CreateTextElement {
 	const ctx = createMeasurementContext();
 	const style = resolveSubtitleStyle({
@@ -323,6 +326,9 @@ export function buildSubtitleTextElement({
 		name: `Caption ${index + 1}`,
 		duration: mediaTimeFromSeconds({ seconds: caption.duration }),
 		startTime: mediaTimeFromSeconds({ seconds: caption.startTime }),
+		...(captionStyleGroupId
+			? { captionStyleGroupId }
+			: {}),
 		params: {
 			...DEFAULTS.text.element.params,
 			content,

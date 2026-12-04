@@ -176,6 +176,11 @@ export interface TextElement extends BaseTimelineElement {
 	type: "text";
 	hidden?: boolean;
 	effects?: Effect[];
+	/**
+	 * Auto-caption batch id. Style edits on one cue propagate to other text
+	 * elements on the same track that share this id (content stays per-cue).
+	 */
+	captionStyleGroupId?: string | null;
 	/** FlowerStyle Effect stack (Troika SDF), same schema as editor fccUI.flowerStyle. */
 	flowerStyle?: unknown | null;
 	/** Font size at which flowerStyle linear measures were authored. */

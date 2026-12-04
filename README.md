@@ -43,11 +43,24 @@ Asset editor needs Python 3 (script can install via winget).
 
 Web multi-track editor with Three.js compositing and pack-driven looks:
 
-Art text · text anim · effects · filters · color grade · chroma key · masks · transitions · stickers · **face beauty** (smooth / whiten / eye enlarge / face slim / V-face / nose slim) · **auto captions** (in-browser Whisper) & more
+Art text · text anim · effects · filters · color grade · chroma key · masks · transitions · stickers · **face beauty** (smooth / whiten / eye enlarge / face slim / V-face / nose slim) · **auto captions** · **AI clipper** (smart spoken-word cut) & more
 
 Beauty runs in the browser (MediaPipe landmarks + DLMV skin segmentation, GPU warp/smooth/whiten). Models download on first use when missing — see [`freefilmcut/apps/web/public/models/beauty/README.md`](freefilmcut/apps/web/public/models/beauty/README.md).
 
-Auto captions run locally via Whisper (transformers.js); open the **Captions** panel to generate subtitle clips on the timeline.
+### Auto captions & AI clipper (local ASR required)
+
+**Captions** (auto subtitles) and **AI clipper** (口播 / smart cut) need a **local ASR service** — they do **not** run in the browser alone.
+
+1. Install **Python 3.12+**
+2. From the repo root, start / ensure the server:
+
+```bash
+cd freefilmcut && bun run asr:ensure
+```
+
+Or see [`tools/asr-server/README.md`](tools/asr-server/README.md). Health check: `http://127.0.0.1:39202/health`
+
+The first run creates a venv, installs Faster Whisper deps, and downloads the model under `%LOCALAPPDATA%\FreeFilmCut\` (or `$HOME/...`). Keep the ASR server running while using those features.
 
 ---
 
@@ -81,7 +94,7 @@ More `.vfxpack`s · body reshape · stronger particles · keep the make-pack →
 
 ## License & disclaimer
 
-This repository includes and depends on third-party software, models, and assets under **their own licenses** (for example OpenCut / three.js MIT terms, MediaPipe Apache-2.0, Whisper / transformers.js model terms, and the DLMV skin model under **GPL-3.0**). See the corresponding LICENSE files and model READMEs.
+This repository includes and depends on third-party software, models, and assets under **their own licenses** (for example OpenCut / three.js MIT terms, MediaPipe Apache-2.0, Faster Whisper / related model terms, and the DLMV skin model under **GPL-3.0**). See the corresponding LICENSE files and model READMEs.
 
 **Commercial use:** If you use this project (or any bundled / auto-downloaded dependency) for commercial purposes, you **must** review and comply with all applicable licenses, attribution, and redistribution requirements yourself.
 

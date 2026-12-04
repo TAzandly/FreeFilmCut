@@ -1,9 +1,13 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { useEditor } from "@/editor/use-editor";
+import {
+	getContiguousMediaChain,
+	getMediaChainDurationSec,
+	virtualLocalSecToTimelineTicks,
+} from "@/smart-cut/media-chain";
 import { selectionToPaddedRanges } from "@/smart-cut/selection";
-import { localSecToTimelineTicks } from "@/smart-cut/time";
 import { useSmartCutStore } from "@/smart-cut/store";
 import { computeTrackExpansionHeight } from "@/timeline/components/expanded-layout";
 import { TIMELINE_CONTENT_TOP_PADDING_PX } from "@/timeline/components/layout";
@@ -12,31 +16,94 @@ import {
 	getCumulativeHeightBefore,
 	getTrackHeight,
 } from "@/timeline/components/track-layout";
-import { useScrollPosition } from "@/timeline/hooks/use-scroll-position";
 import { timelineTimeToPixels } from "@/timeline/pixel-utils";
 import type { TimelineTrack } from "@/timeline";
 import { useTimelineStore } from "@/timeline/timeline-store";
-import { TICKS_PER_SECOND } from "@/wasm";
 import type { RefObject } from "react";
 
 const SMART_CUT_PADDING_SEC = 0.04;
+const SCROLL_EDGE_PADDING_PX = 48;
 
 interface SmartCutTimelineSelectionHighlightProps {
 	zoomLevel: number;
 	tracksScrollRef: RefObject<HTMLDivElement | null>;
 }
 
+function scrollSelectionIntoView({
+	scrollEl,
+	leftPx,
+	rightPx,
+	topPx,
+	bottomPx,
+}: {
+	scrollEl: HTMLElement;
+	leftPx: number;
+	rightPx: number;
+	topPx: number;
+	bottomPx: number;
+}): void {
+	const {
+		scrollLeft,
+		scrollTop,
+		clientWidth,
+		clientHeight,
+		scrollWidth,
+		scrollHeight,
+	} = scrollEl;
+
+	let nextLeft = scrollLeft;
+	let nextTop = scrollTop;
+
+	const viewRight = scrollLeft + clientWidth;
+	const fullyOutsideX = rightPx < scrollLeft || leftPx > viewRight;
+	const clippedLeft = leftPx < scrollLeft + SCROLL_EDGE_PADDING_PX;
+	const clippedRight = rightPx > viewRight - SCROLL_EDGE_PADDING_PX;
+
+	if (fullyOutsideX) {
+		const rangeWidth = Math.max(0, rightPx - leftPx);
+		if (rangeWidth < clientWidth * 0.8) {
+			nextLeft = leftPx - (clientWidth - rangeWidth) / 2;
+		} else {
+			nextLeft = leftPx - SCROLL_EDGE_PADDING_PX;
+		}
+	} else if (clippedLeft) {
+		nextLeft = leftPx - SCROLL_EDGE_PADDING_PX;
+	} else if (clippedRight) {
+		nextLeft = rightPx - clientWidth + SCROLL_EDGE_PADDING_PX;
+	}
+
+	const viewBottom = scrollTop + clientHeight;
+	const fullyOutsideY = bottomPx < scrollTop || topPx > viewBottom;
+	if (fullyOutsideY || topPx < scrollTop || bottomPx > viewBottom) {
+		if (bottomPx - topPx < clientHeight) {
+			nextTop = topPx - Math.max(0, (clientHeight - (bottomPx - topPx)) / 2);
+		} else {
+			nextTop = topPx - SCROLL_EDGE_PADDING_PX;
+		}
+	}
+
+	const maxLeft = Math.max(0, scrollWidth - clientWidth);
+	const maxTop = Math.max(0, scrollHeight - clientHeight);
+	nextLeft = Math.max(0, Math.min(maxLeft, nextLeft));
+	nextTop = Math.max(0, Math.min(maxTop, nextTop));
+
+	if (nextLeft !== scrollLeft) {
+		scrollEl.scrollLeft = nextLeft;
+	}
+	if (nextTop !== scrollTop) {
+		scrollEl.scrollTop = nextTop;
+	}
+}
+
 export function SmartCutTimelineSelectionHighlight({
 	zoomLevel,
 	tracksScrollRef,
 }: SmartCutTimelineSelectionHighlightProps) {
-	const editor = useEditor();
 	const isOpen = useSmartCutStore((s) => s.isOpen);
 	const target = useSmartCutStore((s) => s.target);
 	const tokens = useSmartCutStore((s) => s.tokens);
 	const selectedIds = useSmartCutStore((s) => s.selectedIds);
 	const expandedElementIds = useTimelineStore((s) => s.expandedElementIds);
-	const { scrollLeft } = useScrollPosition({ scrollRef: tracksScrollRef });
 
 	const scene = useEditor((e) => e.scenes.getActiveSceneOrNull());
 	const tracks = useMemo<TimelineTrack[]>(
@@ -63,12 +130,16 @@ export function SmartCutTimelineSelectionHighlight({
 		}
 
 		const track = tracks[trackIndex]!;
-		const element = track.elements.find((el) => el.id === target.elementId);
-		if (!element) {
+		const chain = getContiguousMediaChain({
+			track,
+			mediaId: target.mediaId,
+			elementId: target.elementId,
+		});
+		if (chain.length === 0) {
 			return null;
 		}
 
-		const clipDurationSec = element.duration / TICKS_PER_SECOND;
+		const clipDurationSec = getMediaChainDurationSec({ chain });
 		const ranges = selectionToPaddedRanges({
 			tokens,
 			selectedIds,
@@ -94,26 +165,44 @@ export function SmartCutTimelineSelectionHighlight({
 			});
 		const height = getTrackHeight({ type: track.type });
 
-		const rects = ranges.map((range) => {
-			const startTicks = localSecToTimelineTicks({
+		// Content coordinates (inside ScrollArea) — do NOT subtract scrollLeft.
+		const rects = ranges.flatMap((range) => {
+			const startTicks = virtualLocalSecToTimelineTicks({
+				chain,
 				localSec: range.start,
-				elementStartTime: element.startTime,
 			});
-			const endTicks = localSecToTimelineTicks({
+			const endTicks = virtualLocalSecToTimelineTicks({
+				chain,
 				localSec: range.end,
-				elementStartTime: element.startTime,
 			});
-			const left =
-				timelineTimeToPixels({ time: startTicks, zoomLevel }) - scrollLeft;
+			if (startTicks === null || endTicks === null) {
+				return [];
+			}
+			const left = timelineTimeToPixels({ time: startTicks, zoomLevel });
 			const width = Math.max(
 				2,
 				timelineTimeToPixels({ time: endTicks, zoomLevel }) -
 					timelineTimeToPixels({ time: startTicks, zoomLevel }),
 			);
-			return { left, width };
+			return [{ left, width }];
 		});
 
-		return { top, height, rects };
+		if (rects.length === 0) {
+			return null;
+		}
+
+		const contentLeft = Math.min(...rects.map((r) => r.left));
+		const contentRight = Math.max(...rects.map((r) => r.left + r.width));
+
+		return {
+			top,
+			height,
+			rects,
+			contentLeft,
+			contentRight,
+			contentTop: top,
+			contentBottom: top + height,
+		};
 	}, [
 		isOpen,
 		target,
@@ -123,7 +212,27 @@ export function SmartCutTimelineSelectionHighlight({
 		tracks,
 		expandedElementIds,
 		zoomLevel,
-		scrollLeft,
+	]);
+
+	useEffect(() => {
+		if (!overlay) return;
+		const scrollEl = tracksScrollRef.current;
+		if (!scrollEl) return;
+
+		scrollSelectionIntoView({
+			scrollEl,
+			leftPx: overlay.contentLeft,
+			rightPx: overlay.contentRight,
+			topPx: overlay.contentTop,
+			bottomPx: overlay.contentBottom,
+		});
+	}, [
+		overlay?.contentLeft,
+		overlay?.contentRight,
+		overlay?.contentTop,
+		overlay?.contentBottom,
+		selectedKey,
+		tracksScrollRef,
 	]);
 
 	if (!overlay) {

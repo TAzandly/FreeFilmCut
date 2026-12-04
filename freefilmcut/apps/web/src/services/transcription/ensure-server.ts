@@ -18,7 +18,7 @@ function mapEnsureEventToProgress(event: AsrEnsureEvent): TranscriptionProgress 
 			return {
 				status: "loading-model",
 				progress: 5,
-				message: event.message ?? "正在准备 Python 环境…",
+				message: event.message ?? "Preparing Python environment…",
 			};
 		case "pip":
 			return {
@@ -29,10 +29,10 @@ function mapEnsureEventToProgress(event: AsrEnsureEvent): TranscriptionProgress 
 						: 15,
 				message:
 					typeof event.percent === "number"
-						? `正在安装转写依赖… ${Math.round(event.percent)}%`
+						? `Installing transcription dependencies… ${Math.round(event.percent)}%`
 						: event.message
-							? `正在安装转写依赖… ${event.message}`
-							: "正在安装转写依赖…",
+							? `Installing transcription dependencies… ${event.message}`
+							: "Installing transcription dependencies…",
 			};
 		case "download":
 			return {
@@ -43,30 +43,30 @@ function mapEnsureEventToProgress(event: AsrEnsureEvent): TranscriptionProgress 
 						: 50,
 				message:
 					typeof event.percent === "number"
-						? `正在下载转写模型… ${Math.round(event.percent)}%`
+						? `Downloading transcription model… ${Math.round(event.percent)}%`
 						: event.message
-							? `正在下载转写模型… ${event.message}`
-							: "正在下载转写模型…",
+							? `Downloading transcription model… ${event.message}`
+							: "Downloading transcription model…",
 			};
 		case "starting":
 			return {
 				status: "loading-model",
 				progress: 90,
-				message: "正在启动本机转写服务…",
+				message: "Starting local transcription service…",
 			};
 		case "ready":
 			return {
 				status: "loading-model",
 				progress: 100,
 				message: event.started
-					? "本机转写服务已启动"
-					: "本机转写服务已就绪",
+					? "Local transcription service started"
+					: "Local transcription service ready",
 			};
 		default:
 			return {
 				status: "loading-model",
 				progress: 10,
-				message: "正在准备本机转写服务…",
+				message: "Preparing local transcription service…",
 			};
 	}
 }
@@ -80,7 +80,7 @@ export async function ensureAsrServerWithProgress(
 	onProgress?.({
 		status: "loading-model",
 		progress: 0,
-		message: "正在检查本机转写服务…",
+		message: "Checking local transcription service…",
 	});
 
 	const res = await fetch("/api/asr/ensure?stream=1", {
@@ -93,7 +93,9 @@ export async function ensureAsrServerWithProgress(
 		const json = (await res.json().catch(() => null)) as AsrEnsureEvent | null;
 		if (json) onProgress?.(mapEnsureEventToProgress(json));
 		if (!(json?.ok ?? res.ok) || json?.phase === "error") {
-			throw new Error(json?.error || "本机转写服务启动失败");
+			throw new Error(
+				json?.error || "Failed to start local transcription service",
+			);
 		}
 		return;
 	}
@@ -135,7 +137,7 @@ export async function ensureAsrServerWithProgress(
 	if (last.phase === "error" || last.ok === false) {
 		throw new Error(
 			last.error ||
-				"本机转写服务未就绪，请检查 Python 环境或重新启动 FreeFilmCut",
+				"Local transcription service is not ready. Check the Python environment or restart FreeFilmCut.",
 		);
 	}
 }

@@ -90,6 +90,10 @@ import {
 	SetTransitionDurationCommand,
 } from "@/commands/timeline";
 import type { InsertElementParams } from "@/commands/timeline/element/insert-element";
+import {
+	expandCaptionStyleSyncPreviewUpdates,
+	expandCaptionStyleSyncUpdates,
+} from "@/subtitles/caption-style-sync";
 import type {
 	PlannedElementMove,
 	PlannedTrackCreation,
@@ -353,30 +357,38 @@ export class TimelineManager {
 		this.editor.command.execute({ command });
 	}
 
-	updateElements({
-		updates,
-		pushHistory = true,
-	}: {
-		updates: Array<{
-			trackId: string;
-			elementId: string;
-			patch: Partial<TimelineElement>;
-		}>;
-		pushHistory?: boolean;
-	}): void {
-		if (updates.length === 0) {
-			return;
-		}
-
-		const command = new UpdateElementsCommand({
+		updateElements({
 			updates,
-		});
-		if (pushHistory) {
-			this.editor.command.execute({ command });
-		} else {
-			command.execute();
+			pushHistory = true,
+		}: {
+			updates: Array<{
+				trackId: string;
+				elementId: string;
+				patch: Partial<TimelineElement>;
+			}>;
+			pushHistory?: boolean;
+		}): void {
+			if (updates.length === 0) {
+				return;
+			}
+
+			const scene = this.editor.scenes.getActiveSceneOrNull();
+			const expandedUpdates = scene
+				? expandCaptionStyleSyncUpdates({
+						tracks: scene.tracks,
+						updates,
+					})
+				: updates;
+
+			const command = new UpdateElementsCommand({
+				updates: expandedUpdates,
+			});
+			if (pushHistory) {
+				this.editor.command.execute({ command });
+			} else {
+				command.execute();
+			}
 		}
-	}
 
 	addClipEffect({
 		trackId,
@@ -855,8 +867,17 @@ export class TimelineManager {
 		/** Wake React even when the overlay values did not change. */
 		forceNotify?: boolean;
 	}): void {
+		const committedForSync =
+			this.editor.scenes.getActiveSceneOrNull()?.tracks ?? null;
+		const expandedUpdates = committedForSync
+			? expandCaptionStyleSyncPreviewUpdates({
+					tracks: committedForSync,
+					updates,
+				})
+			: [...updates];
+
 		let changedOverlayCount = 0;
-		for (const { elementId, updates: elementUpdates } of updates) {
+		for (const { elementId, updates: elementUpdates } of expandedUpdates) {
 			const existingOverlay = this.previewOverlay.get(elementId);
 			const changed = Object.entries(elementUpdates).some(([key, value]) => {
 				return !Object.is(
@@ -936,7 +957,12 @@ export class TimelineManager {
 		const committedTracks = this.editor.scenes.getActiveSceneOrNull()?.tracks;
 		if (!committedTracks) return;
 
-		for (const { elementId, updates: elementUpdates } of updates) {
+		const expandedUpdates = expandCaptionStyleSyncPreviewUpdates({
+			tracks: committedTracks,
+			updates,
+		});
+
+		for (const { elementId, updates: elementUpdates } of expandedUpdates) {
 			const existingOverlay = this.previewOverlay.get(elementId);
 			this.previewOverlay.set(elementId, {
 				...existingOverlay,

@@ -21,6 +21,7 @@ import {
 	AudioBufferSink,
 	BlobSource,
 	Input,
+	InputDisposedError,
 	type WrappedAudioBuffer,
 } from "mediabunny";
 
@@ -123,6 +124,12 @@ export class AudioManager {
 			return;
 		}
 
+		// Invalidate in-flight clip iterators before disposing mediabunny Inputs.
+		// Smart-cut deletes (and any split/delete) fire timeline updates while
+		// runClipIterator may still be awaiting the next buffer — disposing the
+		// Input first makes that await reject with InputDisposedError.
+		this.playbackSessionId++;
+		this.stopPlayback();
 		this.disposeSinks();
 		this.preparedClipBuffers.clear();
 		this.decodedBuffers.clear();
@@ -355,104 +362,113 @@ export class AudioManager {
 		this.clipIterators.set(clip.id, iterator);
 		let consecutiveDroppedBufferCount = 0;
 
-		for await (const { buffer, timestamp } of iterator) {
-			if (!this.editor.playback.getIsPlaying()) return;
-			if (sessionId !== this.playbackSessionId) return;
+		try {
+			for await (const { buffer, timestamp } of iterator) {
+				if (!this.editor.playback.getIsPlaying()) return;
+				if (sessionId !== this.playbackSessionId) return;
 
-			const timelineTime =
-				clip.startTime +
-				getMappedClipTimeFromSource({
-					sourceTime: timestamp,
-					clipDuration: clip.duration,
-					trimStart: clip.trimStart,
-					retime: clip.retime,
-					reversed: false,
+				const timelineTime =
+					clip.startTime +
+					getMappedClipTimeFromSource({
+						sourceTime: timestamp,
+						clipDuration: clip.duration,
+						trimStart: clip.trimStart,
+						retime: clip.retime,
+						reversed: false,
+					});
+				if (timelineTime >= clipEnd) break;
+
+				const node = audioContext.createBufferSource();
+				node.buffer = buffer;
+				if (clip.retime) {
+					node.playbackRate.value = clampRetimeRate({ rate: clip.retime.rate });
+				}
+				const clipGain = audioContext.createGain();
+				node.connect(clipGain);
+				clipGain.connect(this.masterGain ?? audioContext.destination);
+				this.registerClipGain({ elementId: clip.id, gainNode: clipGain });
+
+				const startTimestamp =
+					this.playbackStartContextTime +
+					this.playbackLatencyCompensationSeconds +
+					(timelineTime - this.playbackStartTime);
+				const localTime = Math.max(0, timelineTime - clip.startTime);
+				const actualStart =
+					startTimestamp >= audioContext.currentTime
+						? startTimestamp
+						: audioContext.currentTime;
+				this.scheduleClipGainAutomation({
+					audioContext,
+					clip,
+					clipGain,
+					startTimestamp: actualStart,
+					startLocalTime: localTime,
+					endLocalTime: Math.min(
+						clip.duration,
+						localTime + Math.max(0, buffer.duration),
+					),
 				});
-			if (timelineTime >= clipEnd) break;
 
-			const node = audioContext.createBufferSource();
-			node.buffer = buffer;
-			if (clip.retime) {
-				node.playbackRate.value = clampRetimeRate({ rate: clip.retime.rate });
-			}
-			const clipGain = audioContext.createGain();
-			node.connect(clipGain);
-			clipGain.connect(this.masterGain ?? audioContext.destination);
-			this.registerClipGain({ elementId: clip.id, gainNode: clipGain });
-
-			const startTimestamp =
-				this.playbackStartContextTime +
-				this.playbackLatencyCompensationSeconds +
-				(timelineTime - this.playbackStartTime);
-			const localTime = Math.max(0, timelineTime - clip.startTime);
-			const actualStart =
-				startTimestamp >= audioContext.currentTime
-					? startTimestamp
-					: audioContext.currentTime;
-			this.scheduleClipGainAutomation({
-				audioContext,
-				clip,
-				clipGain,
-				startTimestamp: actualStart,
-				startLocalTime: localTime,
-				endLocalTime: Math.min(
-					clip.duration,
-					localTime + Math.max(0, buffer.duration),
-				),
-			});
-
-			if (startTimestamp >= audioContext.currentTime) {
-				node.start(startTimestamp);
-				consecutiveDroppedBufferCount = 0;
-			} else {
-				const offset = audioContext.currentTime - startTimestamp;
-				if (offset < buffer.duration) {
-					node.start(audioContext.currentTime, offset);
+				if (startTimestamp >= audioContext.currentTime) {
+					node.start(startTimestamp);
 					consecutiveDroppedBufferCount = 0;
 				} else {
-					consecutiveDroppedBufferCount += 1;
-					if (consecutiveDroppedBufferCount >= 5) {
-						const nextCompensationSeconds = Math.max(
-							this.playbackLatencyCompensationSeconds,
-							Math.min(0.25, offset + 0.01),
-						);
-						if (
-							nextCompensationSeconds >
-							this.playbackLatencyCompensationSeconds + 0.001
-						) {
-							this.playbackLatencyCompensationSeconds = nextCompensationSeconds;
+					const offset = audioContext.currentTime - startTimestamp;
+					if (offset < buffer.duration) {
+						node.start(audioContext.currentTime, offset);
+						consecutiveDroppedBufferCount = 0;
+					} else {
+						consecutiveDroppedBufferCount += 1;
+						if (consecutiveDroppedBufferCount >= 5) {
+							const nextCompensationSeconds = Math.max(
+								this.playbackLatencyCompensationSeconds,
+								Math.min(0.25, offset + 0.01),
+							);
+							if (
+								nextCompensationSeconds >
+								this.playbackLatencyCompensationSeconds + 0.001
+							) {
+								this.playbackLatencyCompensationSeconds =
+									nextCompensationSeconds;
+							}
+							const resyncStartTime = this.getPlaybackTime();
+							this.clipIterators.delete(clip.id);
+							void this.runClipIterator({
+								clip,
+								startTime: resyncStartTime,
+								sessionId,
+							});
+							return;
 						}
-						const resyncStartTime = this.getPlaybackTime();
-						this.clipIterators.delete(clip.id);
-						void this.runClipIterator({
-							clip,
-							startTime: resyncStartTime,
-							sessionId,
-						});
-						return;
+						continue;
 					}
-					continue;
+				}
+
+				this.queuedSources.add(node);
+				node.addEventListener("ended", () => {
+					node.disconnect();
+					clipGain.disconnect();
+					this.unregisterClipGain({ elementId: clip.id, gainNode: clipGain });
+					this.queuedSources.delete(node);
+				});
+
+				const aheadTime = timelineTime - this.getPlaybackTime();
+				if (aheadTime >= 1) {
+					await this.waitUntilCaughtUp({ timelineTime, targetAhead: 1 });
+					if (sessionId !== this.playbackSessionId) return;
 				}
 			}
-
-			this.queuedSources.add(node);
-			node.addEventListener("ended", () => {
-				node.disconnect();
-				clipGain.disconnect();
-				this.unregisterClipGain({ elementId: clip.id, gainNode: clipGain });
-				this.queuedSources.delete(node);
-			});
-
-			const aheadTime = timelineTime - this.getPlaybackTime();
-			if (aheadTime >= 1) {
-				await this.waitUntilCaughtUp({ timelineTime, targetAhead: 1 });
-				if (sessionId !== this.playbackSessionId) return;
+		} catch (error) {
+			// Expected when timeline edits dispose the Input mid-iteration.
+			if (error instanceof InputDisposedError) return;
+			throw error;
+		} finally {
+			if (this.clipIterators.get(clip.id) === iterator) {
+				this.clipIterators.delete(clip.id);
 			}
+			// don't remove from activeClipIds - prevents scheduler from restarting this clip
+			// the set is cleared on stopPlayback anyway
 		}
-
-		this.clipIterators.delete(clip.id);
-		// don't remove from activeClipIds - prevents scheduler from restarting this clip
-		// the set is cleared on stopPlayback anyway
 	}
 
 	private async schedulePreparedClip({

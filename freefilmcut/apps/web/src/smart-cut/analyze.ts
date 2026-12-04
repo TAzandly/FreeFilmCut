@@ -6,12 +6,16 @@ import {
 } from "@/smart-cut/extract-clip-audio";
 import type { SmartCutParagraph, SmartCutToken } from "@/smart-cut/types";
 import { transcriptionService } from "@/services/transcription/service";
-import type { TranscriptionProgress } from "@/transcription/types";
+import type {
+	TranscriptionProgress,
+	TranscriptionSegment,
+} from "@/transcription/types";
 import type { TimelineElement } from "@/timeline";
 
 type CachedAnalysis = {
 	tokens: SmartCutToken[];
 	paragraphs: SmartCutParagraph[];
+	segments: TranscriptionSegment[];
 };
 
 const analysisCache = new Map<string, CachedAnalysis>();
@@ -53,12 +57,18 @@ export async function analyzeSelectedClip({
 	trackId,
 	elementId,
 	onProgress,
+	signal,
 }: {
 	editor: EditorCore;
 	trackId: string;
 	elementId: string;
 	onProgress?: (p: TranscriptionProgress) => void;
-}): Promise<{ tokens: SmartCutToken[]; paragraphs: SmartCutParagraph[] }> {
+	signal?: AbortSignal;
+}): Promise<{
+	tokens: SmartCutToken[];
+	paragraphs: SmartCutParagraph[];
+	segments: TranscriptionSegment[];
+}> {
 	const track = editor.timeline.getTrackById({ trackId });
 	const element = track?.elements.find((el) => el.id === elementId);
 	if (!element || (element.type !== "video" && element.type !== "audio")) {
@@ -80,23 +90,36 @@ export async function analyzeSelectedClip({
 		throw new Error("Media asset not found");
 	}
 
+	if (signal?.aborted) {
+		throw new Error("Transcription cancelled");
+	}
+
 	const { samples } = await extractClipAudioForTranscription({
 		mediaAsset,
 		trimStartTicks: element.trimStart,
 		durationTicks: element.duration,
 	});
 
+	if (signal?.aborted) {
+		throw new Error("Transcription cancelled");
+	}
+
 	const result = await transcriptionService.transcribe({
 		audioData: samples,
 		language: "auto",
 		wordTimestamps: true,
 		onProgress,
+		signal,
 	});
 
 	const words = result.words ?? [];
 	if (words.length === 0) {
-		throw new Error("本机转写未返回词级时间戳");
+		throw new Error("Local transcription returned no word timestamps");
 	}
 
-	return buildTranscript({ words });
+	// Keep ASR segments — same input Captions panel uses for buildCaptionChunks.
+	return buildTranscript({
+		words,
+		segments: result.segments,
+	});
 }

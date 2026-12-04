@@ -135,10 +135,13 @@ export function buildTextElement({
 		...(t.textTemplateMediaPlayers !== undefined
 			? { textTemplateMediaPlayers: t.textTemplateMediaPlayers }
 			: {}),
-		...(t.textFxStack !== undefined ? { textFxStack: t.textFxStack } : {}),
-		...(t.textAnims !== undefined ? { textAnims: t.textAnims } : {}),
-	};
-}
+			...(t.textFxStack !== undefined ? { textFxStack: t.textFxStack } : {}),
+			...(t.textAnims !== undefined ? { textAnims: t.textAnims } : {}),
+			...(t.captionStyleGroupId !== undefined
+				? { captionStyleGroupId: t.captionStyleGroupId }
+				: {}),
+		};
+	}
 
 export function buildEffectElement({
 	effectType,

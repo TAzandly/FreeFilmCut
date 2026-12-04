@@ -14,6 +14,7 @@ import {
 	DEFAULT_STRIDE_SECONDS,
 	DEFAULT_TRANSCRIPTION_SAMPLE_RATE,
 } from "@/transcription/audio";
+import { WORD_SEGMENT_GAP_SEC } from "@/transcription/caption-defaults";
 import { detectWhisperLanguageCode } from "./detect-language";
 
 function extractSegments(
@@ -56,8 +57,6 @@ function extractSegments(
 
 	return segments;
 }
-
-const WORD_SEGMENT_GAP_SEC = 0.6;
 
 function segmentTextFromWords(words: TranscriptionWord[]): string {
 	return words.map((w) => w.text).join("");

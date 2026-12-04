@@ -107,7 +107,7 @@ export const ACTIONS = {
 		category: "editing",
 	},
 	"toggle-smart-cut": {
-		description: "Smart talking-head cut",
+		description: "AI clipper",
 		category: "editing",
 	},
 	"toggle-reverse": {

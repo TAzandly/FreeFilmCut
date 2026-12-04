@@ -1,10 +1,12 @@
+import { splitParagraphs } from "@/smart-cut/captions-from-tokens";
 import { detectFillers } from "@/smart-cut/detect-fillers";
 import { detectPauses } from "@/smart-cut/detect-pauses";
 import { detectRepeats } from "@/smart-cut/detect-repeats";
 import type { SmartCutParagraph, SmartCutToken, SmartCutWord } from "@/smart-cut/types";
+import type { TranscriptionSegment } from "@/transcription/types";
 
-const PARAGRAPH_PAUSE_SEC = 0.6;
-const SENTENCE_END = /[。！？.!?…]+$/u;
+/** Pause markers for cut suggestions (independent of caption paragraph breaks). */
+const PAUSE_MIN_SEC = 0.35;
 
 export type TranscriptWordInput = {
 	text: string;
@@ -12,9 +14,18 @@ export type TranscriptWordInput = {
 	end: number;
 };
 
-export function buildTranscript({ words }: { words: TranscriptWordInput[] }): {
+export { splitParagraphs };
+
+export function buildTranscript({
+	words,
+	segments,
+}: {
+	words: TranscriptWordInput[];
+	segments?: TranscriptionSegment[] | null;
+}): {
 	tokens: SmartCutToken[];
 	paragraphs: SmartCutParagraph[];
+	segments: TranscriptionSegment[];
 } {
 	const withIds: SmartCutWord[] = words.map((word, index) => ({
 		id: `w${index}`,
@@ -24,7 +35,7 @@ export function buildTranscript({ words }: { words: TranscriptWordInput[] }): {
 	const marked = detectFillers({ words: withIds });
 	const pauses = detectPauses({
 		words: marked,
-		pauseMinSec: 0.35,
+		pauseMinSec: PAUSE_MIN_SEC,
 		suggestPauseSec: 0.5,
 	});
 
@@ -58,38 +69,15 @@ export function buildTranscript({ words }: { words: TranscriptWordInput[] }): {
 		tokens.splice(at, 0, repeat);
 	}
 
-	const paragraphs = splitParagraphs(tokens);
+	const asrSegments = segments?.filter((segment) => segment.text.trim()) ?? [];
+	const paragraphs = splitParagraphs({
+		tokens,
+		segments: asrSegments.length > 0 ? asrSegments : null,
+	});
 
-	return { tokens, paragraphs };
-}
-
-function splitParagraphs(tokens: SmartCutToken[]): SmartCutParagraph[] {
-	const paragraphs: SmartCutParagraph[] = [];
-	let currentIds: string[] = [];
-
-	const flush = () => {
-		if (currentIds.length === 0) return;
-		paragraphs.push({ id: `p${paragraphs.length}`, tokenIds: currentIds });
-		currentIds = [];
+	return {
+		tokens,
+		paragraphs,
+		segments: asrSegments,
 	};
-
-	for (let i = 0; i < tokens.length; i++) {
-		const token = tokens[i]!;
-		currentIds.push(token.id);
-
-		if (token.kind === "pause") {
-			const duration = token.end - token.start;
-			if (duration >= PARAGRAPH_PAUSE_SEC) {
-				flush();
-				continue;
-			}
-		}
-
-		if (token.kind === "word" && SENTENCE_END.test(token.text)) {
-			flush();
-		}
-	}
-
-	flush();
-	return paragraphs;
 }
