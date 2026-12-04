@@ -52,5 +52,51 @@ describe("layoutVerticalText", () => {
 		const d0 = tight.glyphs[1]!.y - tight.glyphs[0]!.y;
 		const d1 = loose.glyphs[1]!.y - loose.glyphs[0]!.y;
 		expect(d1).toBeGreaterThan(d0);
+		expect(d1 - d0).toBe(10);
+	});
+
+	test("empty text yields zero bounds", () => {
+		const layout = layoutVerticalText({
+			text: "",
+			fontSize: 20,
+			letterSpacing: 0,
+			columnGap: 10,
+			maxColumnHeight: 1000,
+			blockAlign: "vertical-left",
+		});
+		expect(layout.columns).toHaveLength(0);
+		expect(layout.glyphs).toHaveLength(0);
+		expect(layout.width).toBe(0);
+		expect(layout.height).toBe(0);
+	});
+
+	test("vertical-right shifts block right vs vertical-left", () => {
+		const opts = {
+			text: "一二三四",
+			fontSize: 20,
+			letterSpacing: 0,
+			columnGap: 8,
+			maxColumnHeight: 45,
+		} as const;
+		const left = layoutVerticalText({ ...opts, blockAlign: "vertical-left" });
+		const right = layoutVerticalText({ ...opts, blockAlign: "vertical-right" });
+		const maxX = (layout: typeof left) => Math.max(...layout.glyphs.map((g) => g.x));
+		const minX = (layout: typeof left) => Math.min(...layout.glyphs.map((g) => g.x));
+		// Left align anchors min x at 0; right align anchors max x at 0.
+		expect(minX(left)).toBeGreaterThan(minX(right));
+		expect(maxX(left)).toBeGreaterThan(maxX(right));
+	});
+
+	test("non-empty layout has positive bounds", () => {
+		const layout = layoutVerticalText({
+			text: "甲",
+			fontSize: 20,
+			letterSpacing: 0,
+			columnGap: 10,
+			maxColumnHeight: 1000,
+			blockAlign: "vertical-left",
+		});
+		expect(layout.width).toBeGreaterThan(0);
+		expect(layout.height).toBeGreaterThan(0);
 	});
 });

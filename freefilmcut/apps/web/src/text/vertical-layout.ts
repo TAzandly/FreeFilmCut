@@ -41,7 +41,7 @@ export function layoutVerticalText({
 	maxColumnHeight: number;
 	blockAlign: VerticalTextAlign;
 }): VerticalTextLayout {
-	const chars = [...text.replace(/\r\n/g, "\n")].filter((ch) => ch !== "\n");
+	const chars = [...text.replace(/\r\n?/g, "\n")].filter((ch) => ch !== "\n");
 	const advance = fontSize + letterSpacing;
 	const maxPerColumn = Math.max(1, Math.floor(maxColumnHeight / Math.max(advance, 1e-3)));
 
@@ -66,7 +66,7 @@ export function layoutVerticalText({
 			const g: VerticalGlyph = {
 				char: colChars[r]!,
 				x,
-				y: r * advance,
+				y: r * advance + fontSize / 2,
 				columnIndex: c,
 				indexInColumn: r,
 			};
@@ -77,10 +77,13 @@ export function layoutVerticalText({
 	}
 
 	const height =
-		Math.max(...columns.map((col) => col.chars.length * advance - letterSpacing), 0) ||
-		0;
-	const width =
-		rawColumns.length * colWidth + Math.max(0, rawColumns.length - 1) * columnGap;
+		Math.max(
+			...columns.map((col) => {
+				const n = col.chars.length;
+				return n > 0 ? (n - 1) * advance + fontSize : 0;
+			}),
+			0,
+		) || 0;
 
 	// Shift so block sits in local space with origin at visual center/top-left as needed.
 	const minX = Math.min(...columns.map((c) => c.x)) - colWidth / 2;
