@@ -520,6 +520,9 @@ const textElementParams: ElementParamDefinition[] = [
 			{ value: "left", label: "Left" },
 			{ value: "center", label: "Center" },
 			{ value: "right", label: "Right" },
+			{ value: "vertical-left", label: "Vertical Left" },
+			{ value: "vertical-center", label: "Vertical Center" },
+			{ value: "vertical-right", label: "Vertical Right" },
 		],
 	},
 	{

@@ -38,6 +38,7 @@ import { usePropertyDraft } from "@/components/editor/panels/properties/hooks/us
 import { useImeSafeText } from "@/components/editor/panels/properties/hooks/use-ime-safe-text";
 import type { TextElement } from "@/timeline";
 import type { ParamValues } from "@/params";
+import { parseTextAlign, type TextAlign } from "@/text/align";
 import {
 	loadFlowerPackCatalog,
 	type LoadedFlowerPackPreset,
@@ -239,7 +240,7 @@ function BasicTab({ element, trackId }: { element: TextElement; trackId: string 
 	const params = renderElement.params ?? {};
 	const content = readString({ params, key: "content", fallback: "Default text" });
 	const color = readString({ params, key: "color", fallback: "#ffffff" });
-	const textAlign = readString({ params, key: "textAlign", fallback: "center" });
+	const textAlign = parseTextAlign({ value: params.textAlign, fallback: "center" });
 	const uniform = params["transform.uniformScale"] !== false;
 	const scaleX = readNumber({ params, key: "transform.scaleX", fallback: 1 });
 	const scaleY = readNumber({ params, key: "transform.scaleY", fallback: 1 });
@@ -1512,16 +1513,19 @@ function AlignButtons({
 	value,
 	onChange,
 }: {
-	value: string;
-	onChange: (next: string) => void;
+	value: TextAlign;
+	onChange: (next: TextAlign) => void;
 }) {
-	const items: { id: string; label: string; icon: ReactNode }[] = [
+	const items: { id: TextAlign; label: string; icon: ReactNode }[] = [
 		{ id: "left", label: "Left", icon: <AlignIcon kind="left" /> },
 		{ id: "center", label: "Center", icon: <AlignIcon kind="center" /> },
 		{ id: "right", label: "Right", icon: <AlignIcon kind="right" /> },
+		{ id: "vertical-left", label: "Vertical Left", icon: <AlignIcon kind="vertical-left" /> },
+		{ id: "vertical-center", label: "Vertical Center", icon: <AlignIcon kind="vertical-center" /> },
+		{ id: "vertical-right", label: "Vertical Right", icon: <AlignIcon kind="vertical-right" /> },
 	];
 	return (
-		<div className="flex items-center gap-1">
+		<div className="flex flex-wrap items-center gap-1">
 			{items.map((item) => (
 				<Button
 					key={item.id}
@@ -1539,14 +1543,33 @@ function AlignButtons({
 	);
 }
 
-function AlignIcon({ kind }: { kind: "left" | "center" | "right" }) {
+function AlignIcon({ kind }: { kind: TextAlign }) {
+	const heights = [14, 10, 12];
+	if (kind === "vertical-left" || kind === "vertical-center" || kind === "vertical-right") {
+		const xs =
+			kind === "vertical-left"
+				? [4, 7, 10]
+				: kind === "vertical-right"
+					? [14, 17, 20]
+					: [7, 10, 13];
+		return (
+			<svg viewBox="0 0 24 24" className="size-4" fill="currentColor" aria-hidden="true">
+				{xs.map((x, i) => (
+					<rect
+						key={i}
+						x={x}
+						y={(24 - heights[i]) / 2}
+						width={2}
+						height={heights[i]}
+						rx={0.5}
+					/>
+				))}
+			</svg>
+		);
+	}
 	const lines =
-		kind === "left"
-			? [4, 4, 4]
-			: kind === "right"
-				? [10, 10, 10]
-				: [7, 7, 7];
-	const widths = [14, 10, 12];
+		kind === "left" ? [4, 4, 4] : kind === "right" ? [10, 10, 10] : [7, 7, 7];
+	const widths = heights;
 	return (
 		<svg viewBox="0 0 24 24" className="size-4" fill="currentColor" aria-hidden="true">
 			{lines.map((x, i) => (
