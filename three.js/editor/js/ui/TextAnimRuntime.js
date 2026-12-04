@@ -29,6 +29,7 @@ import {
 	textAnimNeedsCharSplit,
 } from './TextAnim.js?v=fcc-ui-146';
 import { getTextAnimSampleOpts } from './TextAnimOverrides.js';
+import { layoutVerticalText } from './vertical-layout.js?v=fcc-ui-210';
 
 export const FCC_TEXTANIM_ROOT = '__fccTextAnimRoot';
 export const FCC_TEXTANIM_LAYOUT = '__fccTextAnimLayout';
@@ -85,6 +86,87 @@ function readCaretPositions( src ) {
 	const carets = info && info.caretPositions;
 	if ( carets && carets.length >= 4 ) return carets;
 	return null;
+
+}
+
+function isVerticalTextAlign( align ) {
+
+	return align === 'vertical-left' || align === 'vertical-center' || align === 'vertical-right';
+
+}
+
+function layoutUiVerticalForCarets( ui, rect ) {
+
+	const align = ui.align || 'center';
+	if ( ! isVerticalTextAlign( align ) ) return null;
+	const fontSize = Number( ui.fontSize ) > 0 ? Number( ui.fontSize ) : 48;
+	const letterSpacing = Number( ui.letterSpacing ) || 0;
+	const lineHeight = Number( ui.lineHeight ) > 0 ? Number( ui.lineHeight ) : 1.2;
+	const columnGap = Math.max( 0, ( lineHeight - 1 ) * fontSize );
+	const maxColumnHeight = rect && rect.h > 0
+		? rect.h
+		: ( ui.sizeDelta && ui.sizeDelta[ 1 ] ) || fontSize * 3;
+	return layoutVerticalText( {
+		text: ui.text != null ? String( ui.text ) : '',
+		fontSize,
+		letterSpacing,
+		columnGap,
+		maxColumnHeight,
+		blockAlign: align,
+	} );
+
+}
+
+function verticalGlyphCenterToCaretBox( gx, gy, layoutHeight, fontSize ) {
+
+	const half = fontSize * 0.5;
+	const cx = gx;
+	const cy = layoutHeight / 2 - gy;
+	return [ cx - half, cx + half, cy - half, cy + half ];
+
+}
+
+function buildVerticalCaretPositions( ui, rect ) {
+
+	const layout = layoutUiVerticalForCarets( ui, rect );
+	if ( ! layout || ! layout.glyphs || layout.glyphs.length === 0 ) return null;
+	const full = String( ui.text != null ? ui.text : '' );
+	const fontSize = Number( ui.fontSize ) > 0 ? Number( ui.fontSize ) : 48;
+	const carets = new Float32Array( Math.max( 4, full.length * 4 ) );
+	const strIndexOfAnim = [];
+	for ( let si = 0; si < full.length; ) {
+
+		const cp = full.codePointAt( si );
+		const ch = String.fromCodePoint( cp );
+		const adv = ch.length;
+		if ( ch !== '\n' && ch !== '\r' ) strIndexOfAnim.push( si );
+		si += adv;
+
+	}
+	for ( let i = 0; i < layout.glyphs.length && i < strIndexOfAnim.length; i ++ ) {
+
+		const g = layout.glyphs[ i ];
+		const si = strIndexOfAnim[ i ];
+		const box = verticalGlyphCenterToCaretBox( g.x, g.y, layout.height, fontSize );
+		const base = si * 4;
+		carets[ base ] = box[ 0 ];
+		carets[ base + 1 ] = box[ 1 ];
+		carets[ base + 2 ] = box[ 2 ];
+		carets[ base + 3 ] = box[ 3 ];
+
+	}
+	return carets;
+
+}
+
+function readCaretPositionsForTextAnim( ui, rect, layoutSrc ) {
+
+	if ( isVerticalTextAlign( String( ui.align || 'center' ) ) ) {
+
+		return buildVerticalCaretPositions( ui, rect );
+
+	}
+	return readCaretPositions( layoutSrc );
 
 }
 
@@ -248,7 +330,7 @@ function buildSig( ui, rect ) {
 		flowerStyle: ui.flowerStyle || null,
 		w: rect && rect.w,
 		h: rect && rect.h,
-		flowerWithChar: 2, // parent carets + char LS=0
+		flowerWithChar: 3, // vertical layout caret centers + char LS=0
 	} );
 
 }
@@ -364,9 +446,8 @@ export function ensureTextAnimPreview( group, rect ) {
 	root.userData.__fccReady = false;
 	group.add( root );
 
-	// Multi-column vertical carets are not yet valid for char-anim (Task 9).
 	const layoutSrc = findLayoutSourceTroika( group );
-	const parentCarets = readCaretPositions( layoutSrc );
+	const parentCarets = readCaretPositionsForTextAnim( ui, rect, layoutSrc );
 
 	hideNonAnimChildren( group, true );
 

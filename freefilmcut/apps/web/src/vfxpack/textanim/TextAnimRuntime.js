@@ -21,7 +21,7 @@ import {
 	syncUITextContent,
 	findLayoutSourceTroika,
 	copyTroikaTypesetMetrics,
-	readCaretPositions,
+	readCaretPositionsForTextAnim,
 } from './clip-char-sync';
 import {
 	ensureTextAnimOnUI,
@@ -281,7 +281,7 @@ function buildSig( ui, rect ) {
 		flowerStyle: ui.flowerStyle || null,
 		w: rect && rect.w,
 		h: rect && rect.h,
-		flowerWithChar: 4, // rebuild: parent carets + msyh layout font + char LS=0
+		flowerWithChar: 5, // vertical layout caret centers + char LS=0
 	} );
 
 }
@@ -402,7 +402,7 @@ export function ensureTextAnimPreview( group, rect ) {
 
 	// Capture parent face carets BEFORE parking — same metrics as static Troika.
 	const layoutSrc = findLayoutSourceTroika( group );
-	const parentCarets = readCaretPositions( layoutSrc );
+	const parentCarets = readCaretPositionsForTextAnim( ui, rect, layoutSrc );
 
 	hideNonAnimChildren( group, true );
 

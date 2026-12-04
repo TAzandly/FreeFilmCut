@@ -10,6 +10,8 @@ import * as THREE from "three";
 import { Text as TroikaText } from "troika-three-text";
 import { getFccUI, UI_LAYER } from "@/vfxpack/ui-overlay";
 import { getDefaultTroikaFont } from "@/fonts/default-troika-font";
+import { isVerticalTextAlign } from "@/text/align";
+import { layoutUiVerticalText } from "@/text/vertical-troika-sync";
 
 export const FCC_FLOWER_PREFIX = "__fccFlower_";
 export const FCC_FLOWER_FACE = "__fccFlower_face";
@@ -43,9 +45,9 @@ export function getFccDefaultTextFont(): string {
 export const FCC_DEFAULT_TEXT_FONT = "/fonts/NotoSansSC-Regular.ttf";
 
 /**
- * Prefer the parent's already-synced face/fill Troika for caret metrics.
+ * Prefer the parent's already-synced face/fill Troika for horizontal caret metrics.
  * Searches direct children and the textanim park bucket.
- * Multi-column vertical carets are not yet valid for char-anim (Task 9).
+ * Vertical align uses {@link buildVerticalCaretPositions} instead of Troika carets.
  */
 export function findLayoutSourceTroika(
 	group: THREE.Object3D,
@@ -122,6 +124,84 @@ export function readCaretPositions(
 	const carets = info && info.caretPositions;
 	if (carets && carets.length >= 4) return carets;
 	return null;
+}
+
+/** Troika caret box from a vertical-layout glyph center (text-group local space). */
+export function verticalGlyphCenterToCaretBox(
+	gx: number,
+	gy: number,
+	layoutHeight: number,
+	fontSize: number,
+): [number, number, number, number] {
+	const half = fontSize * 0.5;
+	const cx = gx;
+	const cy = layoutHeight / 2 - gy;
+	return [cx - half, cx + half, cy - half, cy + half];
+}
+
+/**
+ * Build per-code-unit caret boxes from layoutVerticalText glyph centers
+ * (document order: column0 top→bottom, then column1, …).
+ */
+export function buildVerticalCaretPositions(
+	ui: {
+		text?: string;
+		fontSize?: number;
+		letterSpacing?: number;
+		lineHeight?: number;
+		align?: string;
+		sizeDelta?: [number, number] | number[];
+	},
+	rect: { w: number; h: number } | null | undefined,
+): Float32Array | null {
+	const layout = layoutUiVerticalText(ui, rect);
+	if (!layout || layout.glyphs.length === 0) return null;
+	const full = String(ui.text ?? "");
+	const fontSize = Number(ui.fontSize) > 0 ? Number(ui.fontSize) : 48;
+	const carets = new Float32Array(Math.max(4, full.length * 4));
+	const strIndexOfAnim: number[] = [];
+	for (let si = 0; si < full.length; ) {
+		const cp = full.codePointAt(si);
+		if (cp === undefined) break;
+		const ch = String.fromCodePoint(cp);
+		const adv = ch.length;
+		if (ch !== "\n" && ch !== "\r") strIndexOfAnim.push(si);
+		si += adv;
+	}
+	for (let i = 0; i < layout.glyphs.length && i < strIndexOfAnim.length; i++) {
+		const g = layout.glyphs[i]!;
+		const si = strIndexOfAnim[i]!;
+		const box = verticalGlyphCenterToCaretBox(g.x, g.y, layout.height, fontSize);
+		const base = si * 4;
+		carets[base] = box[0];
+		carets[base + 1] = box[1];
+		carets[base + 2] = box[2];
+		carets[base + 3] = box[3];
+	}
+	return carets;
+}
+
+/**
+ * Char-split caret source: vertical layout centers when align is vertical-*,
+ * otherwise synced parent Troika caretPositions.
+ */
+export function readCaretPositionsForTextAnim(
+	ui: {
+		text?: string;
+		fontSize?: number;
+		letterSpacing?: number;
+		lineHeight?: number;
+		align?: string;
+		sizeDelta?: [number, number] | number[];
+	},
+	rect: { w: number; h: number } | null | undefined,
+	layoutSrc: InstanceType<typeof TroikaText> | null | undefined,
+): Float32Array | null {
+	const align = String(ui.align || "center");
+	if (isVerticalTextAlign(align)) {
+		return buildVerticalCaretPositions(ui, rect);
+	}
+	return readCaretPositions(layoutSrc);
 }
 
 function copyTroikaLayout(
