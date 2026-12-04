@@ -93,14 +93,10 @@ export async function analyzeSelectedClip({
 		onProgress,
 	});
 
-	const words =
-		result.words && result.words.length > 0
-			? result.words
-			: (result.segments ?? []).map((segment) => ({
-					text: segment.text,
-					start: segment.start,
-					end: segment.end,
-				}));
+	const words = result.words ?? [];
+	if (words.length === 0) {
+		throw new Error("本机转写未返回词级时间戳");
+	}
 
 	return buildTranscript({ words });
 }

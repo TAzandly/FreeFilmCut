@@ -117,10 +117,13 @@ export function Captions() {
 					type: "update_step",
 					step:
 						progress.message ??
-						`Loading model ${Math.round(progress.progress)}%`,
+						`正在准备转写 ${Math.round(progress.progress)}%`,
 				});
 			} else if (progress.status === "transcribing") {
-				dispatch({ type: "update_step", step: "Transcribing..." });
+				dispatch({
+					type: "update_step",
+					step: progress.message ?? "正在本机转写…",
+				});
 			}
 		};
 
@@ -330,7 +333,7 @@ export function Captions() {
 									</SelectContent>
 								</Select>
 							</SectionField>
-							<SectionField label="Whisper model">
+							<SectionField label="转写模型">
 								<Select
 									value={selectedModelId}
 									onValueChange={(value) => handleModelChange({ value })}

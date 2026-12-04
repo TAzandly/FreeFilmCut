@@ -79,7 +79,7 @@ class TranscriptionService {
 		onProgress?.({
 			status: "transcribing",
 			progress: 0,
-			message: "Transcribing audio…",
+			message: "正在本机转写…",
 		});
 
 		try {
@@ -93,7 +93,7 @@ class TranscriptionService {
 			onProgress?.({
 				status: "transcribing",
 				progress: 100,
-				message: "Transcribing audio…",
+				message: "正在本机转写…",
 			});
 
 			return result;
