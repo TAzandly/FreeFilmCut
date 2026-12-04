@@ -19,6 +19,10 @@ NLE walkthrough (timeline / preview / packs):
 
 ![100+ stickers](docs/media/stickers-100plus.gif)
 
+### Auto captions
+
+![Auto captions](docs/media/auto-captions.gif)
+
 ---
 
 ## What’s inside

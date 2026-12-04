@@ -19,6 +19,10 @@
 
 ![100+贴纸库](docs/media/stickers-100plus.gif)
 
+### 自动字幕
+
+![自动字幕](docs/media/auto-captions.gif)
+
 ---
 
 ## 仓库内容
