@@ -23,6 +23,10 @@
 
 ![自动字幕](docs/media/auto-captions.gif)
 
+### 智能剪口播
+
+![智能剪口播](docs/media/ai-clipper.gif)
+
 ---
 
 ## 仓库内容

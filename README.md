@@ -23,6 +23,10 @@ NLE walkthrough (timeline / preview / packs):
 
 ![Auto captions](docs/media/auto-captions.gif)
 
+### AI clipper
+
+![AI clipper](docs/media/ai-clipper.gif)
+
 ---
 
 ## What’s inside
