@@ -7,10 +7,10 @@ import { DEFAULT_FONT_SIZE } from "./typography";
 import {
 	getTextVisualRect,
 } from "./layout";
+import { parseTextAlign, type TextAlign } from "@/text/align";
 import {
 	measureTextLayout,
 	type MeasuredTextLayout,
-	type TextAlign,
 	type TextDecoration,
 	type TextFontStyle,
 	type TextFontWeight,
@@ -271,9 +271,7 @@ function readTextAlign({
 	value: unknown;
 	fallback: TextAlign;
 }): TextAlign {
-	return value === "left" || value === "center" || value === "right"
-		? value
-		: fallback;
+	return parseTextAlign({ value, fallback });
 }
 
 function readFontWeight({

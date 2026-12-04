@@ -1,6 +1,7 @@
 import type { TextCanvasContext, TextBlockMeasurement } from "@/text/layout";
 import { DEFAULTS } from "@/timeline/defaults";
 import { clamp } from "@/utils/math";
+import type { TextAlign } from "./align";
 import { DEFAULT_FONT_SIZE, FONT_SIZE_RATIO_REFERENCE } from "./typography";
 import { CORNER_RADIUS_MAX, CORNER_RADIUS_MIN } from "./background";
 import {
@@ -10,7 +11,7 @@ import {
 	setCanvasLetterSpacing,
 } from "./layout";
 
-export type TextAlign = "left" | "center" | "right";
+export type { TextAlign } from "./align";
 export type TextFontWeight = "normal" | "bold";
 export type TextFontStyle = "normal" | "italic";
 export type TextDecoration = "none" | "underline" | "line-through";
