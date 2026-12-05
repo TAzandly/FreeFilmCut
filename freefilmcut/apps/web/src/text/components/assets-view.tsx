@@ -1,6 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+	useCallback,
+	useEffect,
+	useRef,
+	useState,
+	useSyncExternalStore,
+} from "react";
 import { DraggableItem } from "@/components/editor/panels/assets/draggable-item";
 import {
 	LazyCatalogThumb,
@@ -20,9 +26,14 @@ import {
 	createSolidContent,
 } from "@/vfxpack/flower-style";
 import {
+	getFlowerPackCatalogEpoch,
+	getFlowerPackPresetsSnapshot,
 	loadFlowerPackCatalog,
+	mergeUserArtTextIntoFlowerCatalog,
+	subscribeFlowerPackCatalog,
 	type LoadedFlowerPackPreset,
 } from "@/vfxpack/flower-pack-catalog";
+import { VfxPackImportButton } from "@/vfxpack/components/vfxpack-import-button";
 import type { ParamValues } from "@/params";
 import { cn } from "@/utils/ui";
 import { ensureHydratedPack } from "@/vfxpack";
@@ -283,73 +294,71 @@ function FlowerLibraryTab({
 		name: string;
 	}) => void;
 }) {
-	const [presets, setPresets] = useState<LoadedFlowerPackPreset[]>([]);
-	const [loading, setLoading] = useState(true);
+	useSyncExternalStore(subscribeFlowerPackCatalog, getFlowerPackCatalogEpoch, () => 0);
+	const presets = getFlowerPackPresetsSnapshot();
 
 	useEffect(() => {
-		let cancelled = false;
-		setLoading(true);
-		void loadFlowerPackCatalog().then((list) => {
-			if (cancelled) return;
-			setPresets(list);
-			setLoading(false);
-		});
-		return () => {
-			cancelled = true;
-		};
+		void (async () => {
+			await loadFlowerPackCatalog();
+			await mergeUserArtTextIntoFlowerCatalog();
+		})();
 	}, []);
 
+	const renderItem = useCallback(
+		(tpl: LoadedFlowerPackPreset) => (
+			<DraggableItem
+				name={tpl.name}
+				preview={
+					<FlowerCoverThumb
+						cover={tpl.cover}
+						preview={tpl.preview}
+						name={tpl.name}
+					/>
+				}
+				dragData={{
+					id: `text-flower-${tpl.id}`,
+					type: DEFAULTS.text.element.type,
+					name: tpl.name,
+					content: FLOWER_EFFECT_DEFAULT_CONTENT,
+					flowerPresetId: tpl.id,
+				}}
+				aspectRatio={1}
+				onAddToTimeline={({ currentTime }) =>
+					onAdd({
+						currentTime,
+						presetId: tpl.id,
+						name: tpl.name,
+					})
+				}
+				shouldShowLabel={true}
+				containerClassName="w-full"
+				isRounded
+				variant="card"
+			/>
+		),
+		[onAdd],
+	);
+
 	return (
-		<div className="flex flex-col gap-3">
-			<div className="text-muted-foreground text-xs font-medium">
-				Effects
-				<span className="ml-1 opacity-60">
-					({loading ? "…" : presets.length})
-				</span>
-			</div>
-			{!loading && presets.length === 0 ? (
-				<p className="text-muted-foreground text-xs">No effects yet</p>
-			) : (
-				<div
-					className="grid gap-2"
-					style={{
-						gridTemplateColumns: "repeat(auto-fill, minmax(96px, 1fr))",
-					}}
-				>
-					{presets.map((tpl) => (
-						<DraggableItem
-							key={tpl.id}
-							name={tpl.name}
-							preview={
-								<FlowerCoverThumb
-									cover={tpl.cover}
-									preview={tpl.preview}
-									name={tpl.name}
-								/>
-							}
-							dragData={{
-								id: `text-flower-${tpl.id}`,
-								type: DEFAULTS.text.element.type,
-								name: tpl.name,
-								content: FLOWER_EFFECT_DEFAULT_CONTENT,
-								flowerPresetId: tpl.id,
-							}}
-							aspectRatio={1}
-							onAddToTimeline={({ currentTime }) =>
-								onAdd({
-									currentTime,
-									presetId: tpl.id,
-									name: tpl.name,
-								})
-							}
-							shouldShowLabel={true}
-							containerClassName="w-full"
-							isRounded
-							variant="card"
-						/>
-					))}
+		<div className="flex min-h-[240px] flex-col gap-3">
+			<div className="flex items-center justify-between gap-2">
+				<div className="text-muted-foreground text-xs font-medium">
+					Effects
+					<span className="ml-1 opacity-60">({presets.length})</span>
 				</div>
-			)}
+				<VfxPackImportButton expectTypes={["art-text"]} />
+			</div>
+			<div className="min-h-[200px] flex-1">
+				<VirtualResourceGrid
+					items={presets}
+					renderItem={renderItem}
+					empty={
+						<p className="text-muted-foreground px-1 text-xs">
+							No effects yet. Import a .vfxpack (Pack type = Art text).
+						</p>
+					}
+				/>
+			</div>
 		</div>
 	);
 }
@@ -434,12 +443,15 @@ function TextTemplateTab() {
 
 	return (
 		<div className="flex min-h-[240px] flex-col gap-3">
-			<div className="text-muted-foreground text-xs font-medium">
-				Text templates
-				<span className="ml-1 opacity-60">
-					({items.length}
-					{hasMore ? "+" : ""})
-				</span>
+			<div className="flex items-center justify-between gap-2">
+				<div className="text-muted-foreground text-xs font-medium">
+					Text templates
+					<span className="ml-1 opacity-60">
+						({items.length}
+						{hasMore ? "+" : ""})
+					</span>
+				</div>
+				<VfxPackImportButton expectTypes={["text-template"]} />
 			</div>
 			<div className="min-h-[200px] flex-1">
 				<VirtualResourceGrid
@@ -455,7 +467,7 @@ function TextTemplateTab() {
 								No text templates yet
 							</p>
 							<p className="text-muted-foreground mt-1 text-[11px] leading-relaxed opacity-80">
-								Export Pack type = Text template from the Asset Editor into
+								Import a .vfxpack (Pack type = Text template), or ship under
 								public/vfxpacks/text-templates/ and list it in index.json.
 							</p>
 						</div>

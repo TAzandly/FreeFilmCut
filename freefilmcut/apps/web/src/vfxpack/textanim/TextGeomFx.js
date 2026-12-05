@@ -17,7 +17,13 @@
 import * as THREE from 'three';
 import { Text } from 'troika-three-text';
 import { getFccUI, isUIText } from '@/vfxpack/ui-overlay';
-import { FCC_FLOWER_FACE, FCC_TEXT_MESH } from './clip-char-sync';
+import { isVerticalTextAlign } from '@/text/align';
+import {
+	FCC_FLOWER_FACE,
+	FCC_TEXT_MESH,
+	verticalLayoutWipeBounds,
+	wipeDirectionForWritingMode,
+} from './clip-char-sync';
 import { FCC_TEXTANIM_ROOT, FCC_TEXTANIM_LAYOUT, FCC_TEXTANIM_PARK } from './TextAnimRuntime.js';
 import {
 	ensureTextAnimOnUI,
@@ -382,8 +388,21 @@ function childByName( parent, name ) {
 
 }
 
+/** Vertical writing-mode: AABB from layoutVerticalText (not horizontal Troika bounds). */
+function boundsFromVerticalUi( group ) {
+
+	const ui = getFccUI( group );
+	if ( ! ui || ! isVerticalTextAlign( String( ui.align || 'center' ) ) ) return null;
+	// Match NLE Troika / measure: no fontSize*3 wrap box.
+	return verticalLayoutWipeBounds( ui, { w: 1, h: Number.POSITIVE_INFINITY } );
+
+}
+
 /** Rest-pose ink box of the whole string in text-root space. */
 function textRootBounds( group ) {
+
+	const vertical = boundsFromVerticalUi( group );
+	if ( vertical ) return vertical;
 
 	// Char split: the hidden layout Troika holds the full-string layout.
 	const animRoot = childByName( group, FCC_TEXTANIM_ROOT );
@@ -467,7 +486,9 @@ function boundsFromDrawnMeshes( group ) {
 
 function resolveFxBounds( group ) {
 
-	let b = textRootBounds( group );
+	// Vertical first — never stick a prior horizontal Troika box after align switch.
+	let b = boundsFromVerticalUi( group );
+	if ( ! b ) b = textRootBounds( group );
 	if ( ! b ) b = boundsFromDrawnMeshes( group );
 	if ( b ) {
 
@@ -532,6 +553,11 @@ function sampleGeomFx( group ) {
 		+ Math.abs( Number( bend.rotateZ ) || 0 ) ) * clamp01( bend.progress );
 	const bendOn = bend.enabled && bendAmount > 1e-5;
 	if ( ! wipe.enabled && ! bendOn ) return null;
+	if ( wipe.enabled ) {
+
+		wipe.direction = wipeDirectionForWritingMode( wipe.direction, ui.align );
+
+	}
 	return { wipe: wipe.enabled ? wipe : null, bend: bendOn ? bend : null };
 
 }

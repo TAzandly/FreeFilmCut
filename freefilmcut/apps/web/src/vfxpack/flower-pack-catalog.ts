@@ -28,6 +28,8 @@ import {
 } from "@/vfxpack/flower-style";
 import type { LoadedVfxPack, VfxManifest, VfxSceneFile } from "@/vfxpack/types";
 import { usePackRegistry } from "@/vfxpack/pack-registry";
+import { usePackCatalogStore } from "@/vfxpack/catalog-store";
+import { normalizeVfxPackType } from "@/vfxpack/pack-placement";
 
 /** Cache-bust for /flower/index.json + pack fetches (hard-refresh after drops). */
 export const FLOWER_CATALOG_REV = 46;
@@ -60,6 +62,7 @@ export type LoadedFlowerPackPreset = FlowerPresetDef & {
 	vfxpack?: string | null;
 	/** GIF/seq/video players that blit into flowerStyle `rt:<uuid>` fills. */
 	mediaPlayers?: Array<Record<string, unknown>> | null;
+	updatedAt?: number;
 };
 
 const INDEX_URL = `${FLOWER_PUBLIC_ASSET_PREFIX}/index.json?v=flower-${FLOWER_CATALOG_REV}`;
@@ -447,7 +450,9 @@ function registerArtTextPackFromZip({
 		if (!isMedia) continue;
 		if (objectUrls.has(path)) continue;
 		const url = blobUrlFromBytes(bytes, path);
-		blobUrls.push(url);
+		// Do NOT push into blobUrls — those are revoked on flower catalog
+		// invalidate. Pack texture URLs are owned by the pack registry
+		// (revokePackObjectUrls). Only cover/preview belong in blobUrls.
 		objectUrls.set(path, url);
 	}
 	const pack: LoadedVfxPack = {
@@ -686,8 +691,48 @@ export async function extractFlowerStyleFromVfxpackBytes({
 }
 
 let _cache: LoadedFlowerPackPreset[] | null = null;
+/** True only after `loadFlowerPackCatalog` finished (public index or builtin fallback). */
+let _publicCatalogLoaded = false;
 let _inflight: Promise<LoadedFlowerPackPreset[]> | null = null;
 let _ownedBlobUrls: string[] = [];
+let _epoch = 0;
+const _subs = new Set<() => void>();
+
+export function getFlowerPackCatalogEpoch(): number {
+	return _epoch;
+}
+
+export function subscribeFlowerPackCatalog(cb: () => void): () => void {
+	_subs.add(cb);
+	return () => {
+		_subs.delete(cb);
+	};
+}
+
+function bumpFlowerCatalog() {
+	_epoch++;
+	for (const cb of _subs) {
+		try {
+			cb();
+		} catch {
+			/* ignore */
+		}
+	}
+}
+
+function ensureCacheArray(): LoadedFlowerPackPreset[] {
+	if (!_cache) _cache = [];
+	return _cache;
+}
+
+export function upsertFlowerPackPreset(preset: LoadedFlowerPackPreset): void {
+	if (!preset?.id) return;
+	const list = ensureCacheArray();
+	const i = list.findIndex((p) => p.id === preset.id);
+	if (i >= 0) list[i] = preset;
+	else list.push(preset);
+	bumpFlowerCatalog();
+}
 
 function trackBlobUrls(urls: string[] | undefined | null) {
 	if (!urls || urls.length === 0) return;
@@ -754,6 +799,81 @@ function makeCreateFromStyle(
 		if (Math.abs(fs - base) < 0.01) return normalizeFlowerStyle(design);
 		return rescaleFlowerStyleForFontSize(design, base, fs);
 	};
+}
+
+/**
+ * Build a flower catalog preset from an already-loaded (registered) art-text pack.
+ * Does not register the pack or create blob URLs.
+ */
+export function presetFromLoadedArtTextPack(
+	pack: LoadedVfxPack,
+	opts?: { coverUrl?: string | null; previewUrl?: string | null },
+): LoadedFlowerPackPreset | null {
+	const type = String(pack.type || "").toLowerCase();
+	if (type && type !== "art-text" && type !== "flower") return null;
+	const scene = pack.scene;
+	if (!scene) return null;
+	const hits: Record<string, unknown>[] = [];
+	findFlowerUiHits(scene, hits);
+	if (!hits.length) return null;
+	const ui = hits[0]!;
+	const rawStyle = ui.flowerStyle;
+	if (!rawStyle || typeof rawStyle !== "object") return null;
+	const designFontSize =
+		Number(ui.flowerBaseFontSize) > 0
+			? Number(ui.flowerBaseFontSize)
+			: Number(ui.fontSize) > 0
+				? Number(ui.fontSize)
+				: 48;
+	const resH = Number(
+		(scene as { resolution?: { height?: number } }).resolution?.height,
+	);
+	const designCanvasHeight = resH > 0 ? resH : 0;
+	const style = remapFlowerStyleTexturePathsForOpenCut(
+		normalizeFlowerStyle(rawStyle as FlowerStyle),
+	);
+	const id = String(pack.id || "").trim();
+	if (!id) return null;
+	const media = collectFlowerMediaFromScene(scene, pack.files);
+	return {
+		id,
+		name: String(pack.displayName || id).trim(),
+		cover: opts?.coverUrl || "",
+		preview: opts?.previewUrl ?? null,
+		dir: id,
+		vfxpack: pack.sourceFileName || null,
+		designFontSize,
+		designCanvasHeight,
+		create: makeCreateFromStyle(style, designFontSize),
+		mediaPlayers: media.mediaPlayers?.length ? media.mediaPlayers : null,
+		updatedAt: Date.now(),
+	};
+}
+
+/** Merge user art-text catalog entries into the in-memory flower preset cache. */
+export async function mergeUserArtTextIntoFlowerCatalog(): Promise<void> {
+	if (!_publicCatalogLoaded) await loadFlowerPackCatalog();
+	const entries = usePackCatalogStore.getState().entries.filter(
+		(e) => normalizeVfxPackType(e.type) === "art-text",
+	);
+	for (const entry of entries) {
+		let pack = usePackRegistry.getState().getPack(entry.id);
+		if (!pack) {
+			const { ensureHydratedPack } = await import("@/vfxpack/pack-hydrate");
+			pack = (await ensureHydratedPack(entry.id)) || undefined;
+		}
+		if (!pack) continue;
+		const preset = presetFromLoadedArtTextPack(pack, {
+			coverUrl: entry.posterUrl,
+			previewUrl: entry.hoverUrl,
+		});
+		if (preset) {
+			upsertFlowerPackPreset({
+				...preset,
+				updatedAt: entry.updatedAt || preset.updatedAt,
+			});
+		}
+	}
 }
 
 function slugFromVfxpackName(fileName: string): string {
@@ -971,6 +1091,8 @@ export async function loadFlowerPackCatalog(): Promise<LoadedFlowerPackPreset[]>
 		const raw = await fetchJson<unknown>(INDEX_URL);
 		if (!raw) {
 			_cache = fallbackBuiltinPresets();
+			_publicCatalogLoaded = true;
+			bumpFlowerCatalog();
 			return _cache;
 		}
 
@@ -980,12 +1102,16 @@ export async function loadFlowerPackCatalog(): Promise<LoadedFlowerPackPreset[]>
 			);
 			const out = await loadFromStringIndex(names);
 			_cache = out.length > 0 ? out : fallbackBuiltinPresets();
+			_publicCatalogLoaded = true;
+			bumpFlowerCatalog();
 			return _cache;
 		}
 
 		const packs = normalizeIndexEntries(raw);
 		if (!packs || packs.length === 0) {
 			_cache = fallbackBuiltinPresets();
+			_publicCatalogLoaded = true;
+			bumpFlowerCatalog();
 			return _cache;
 		}
 		const out: LoadedFlowerPackPreset[] = [];
@@ -997,6 +1123,8 @@ export async function loadFlowerPackCatalog(): Promise<LoadedFlowerPackPreset[]>
 			out.push(preset);
 		}
 		_cache = out.length > 0 ? out : fallbackBuiltinPresets();
+		_publicCatalogLoaded = true;
+		bumpFlowerCatalog();
 		return _cache;
 	})().finally(() => {
 		_inflight = null;
@@ -1020,6 +1148,8 @@ export function getFlowerPackPreset(
 /** Force re-fetch (after dropping a new pack into public/flower). */
 export function invalidateFlowerPackCatalog() {
 	_cache = null;
+	_publicCatalogLoaded = false;
 	_inflight = null;
 	revokeOwnedBlobUrls();
+	bumpFlowerCatalog();
 }

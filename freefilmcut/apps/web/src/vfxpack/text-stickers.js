@@ -45,6 +45,8 @@ import {
 	FCC_TEXTANIM_PARK,
 	FCC_TEXTANIM_CHAR_PREFIX,
 } from '@/vfxpack/textanim/TextAnimRuntime.js';
+import { isVerticalTextAlign } from '@/text/align';
+import { readCaretPositionsForTextAnim } from '@/vfxpack/textanim/clip-char-sync';
 
 export const FCC_TEXT_STICKERS_ROOT = '__fccTextStickers';
 export const FCC_TEXT_STICKERS_ROOT_BEHIND = '__fccTextStickersBehind';
@@ -550,6 +552,57 @@ function aabbFromMinMax( minX, minY, maxX, maxY, fontSize ) {
 	const w = Math.max( 1, x1 - x0 );
 	const h = Math.max( 1, y1 - y0 );
 	return { x0, x1, y0, y1, cx: ( x0 + x1 ) * 0.5, cy: ( y0 + y1 ) * 0.5, w, h };
+
+}
+
+/**
+ * Union caret boxes at anim string indices (vertical carets are sparse Float32Arrays).
+ */
+function fullTextAabbFromCaretIndices( carets, strIndex, fontSize ) {
+
+	const fs = Number( fontSize ) > 0 ? Number( fontSize ) : 48;
+	if ( ! carets || ! strIndex || ! strIndex.length ) {
+
+		return {
+			x0: - fs * 0.4, x1: fs * 0.4, y0: - fs * 0.5, y1: fs * 0.5,
+			cx: 0, cy: 0, w: fs * 0.8, h: fs,
+		};
+
+	}
+	let minX = Infinity, minY = Infinity, maxX = - Infinity, maxY = - Infinity;
+	for ( let i = 0; i < strIndex.length; i ++ ) {
+
+		const si = strIndex[ i ];
+		if ( carets.length < ( si + 1 ) * 4 ) continue;
+		const x0 = carets[ si * 4 ], x1 = carets[ si * 4 + 1 ];
+		const y0 = carets[ si * 4 + 2 ], y1 = carets[ si * 4 + 3 ];
+		minX = Math.min( minX, x0, x1 );
+		minY = Math.min( minY, y0, y1 );
+		maxX = Math.max( maxX, x0, x1 );
+		maxY = Math.max( maxY, y0, y1 );
+
+	}
+	if ( ! Number.isFinite( minX ) ) {
+
+		return {
+			x0: - fs * 0.4, x1: fs * 0.4, y0: - fs * 0.5, y1: fs * 0.5,
+			cx: 0, cy: 0, w: fs * 0.8, h: fs,
+		};
+
+	}
+	return aabbFromMinMax( minX, minY, maxX, maxY, fs );
+
+}
+
+function stickerLayoutRect( ui ) {
+
+	const w = Number( ui && ui.sizeDelta && ui.sizeDelta[ 0 ] ) > 0
+		? Number( ui.sizeDelta[ 0 ] )
+		: 400;
+	const h = Number( ui && ui.sizeDelta && ui.sizeDelta[ 1 ] ) > 0
+		? Number( ui.sizeDelta[ 1 ] )
+		: 100;
+	return { w, h };
 
 }
 
@@ -1399,8 +1452,13 @@ export function applyTextStickers( group, materialsMap ) {
 	const chars = listStickerChars( ui.text );
 	const charCount = chars.length;
 	const layoutSrc = findLayoutSourceTroika( group );
-	const carets = readCaretPositions( layoutSrc );
-	const glyphBounds = readGlyphBounds( layoutSrc );
+	const vertical = isVerticalTextAlign( String( ui.align || 'center' ) );
+	const layoutRect = stickerLayoutRect( ui );
+	// Vertical columns: Troika face only typesets column 0 — use layout glyph centers.
+	const carets = vertical
+		? readCaretPositionsForTextAnim( ui, layoutRect, layoutSrc )
+		: readCaretPositions( layoutSrc );
+	const glyphBounds = vertical ? null : readGlyphBounds( layoutSrc );
 	const strIndex = animToStringIndex( ui.text );
 	const fs = Number( ui.fontSize ) > 0 ? Number( ui.fontSize ) : 48;
 
@@ -1459,7 +1517,9 @@ export function applyTextStickers( group, materialsMap ) {
 
 		if ( s.char === 'all' ) {
 
-			let aabb = fullTextAabbFromLayout( layoutSrc, carets, glyphBounds, fs );
+			let aabb = vertical
+				? fullTextAabbFromCaretIndices( carets, strIndex, fs )
+				: fullTextAabbFromLayout( layoutSrc, carets, glyphBounds, fs );
 			if ( follow && animRoot && charCount > 0 ) {
 
 				const uni = unionFollowedCharsAabb(

@@ -1,7 +1,7 @@
 import { UITabbedPanel, UISpan } from './libs/ui.js';
 
 import { SidebarScene } from './Sidebar.Scene.js?v=fcc-ui-107';
-import { SidebarProperties } from './Sidebar.Properties.js?v=fcc-ui-230';
+import { SidebarProperties } from './Sidebar.Properties.js?v=fcc-ui-232';
 import { SidebarProject } from './Sidebar.Project.js?v=fcc-ui-232';
 import { SidebarSettings } from './Sidebar.Settings.js';
 

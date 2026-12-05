@@ -12,7 +12,7 @@ import { SetColorCommand } from './commands/SetColorCommand.js';
 import { SetShadowValueCommand } from './commands/SetShadowValueCommand.js';
 import { SidebarObjectTimeline } from './Sidebar.Object.Timeline.js?v=fcc-ui-138';
 import { SidebarObjectMedia } from './Sidebar.Object.Media.js?v=fcc-ui-207';
-import { SidebarObjectUI } from './Sidebar.Object.UI.js?v=fcc-ui-210';
+import { SidebarObjectUI } from './Sidebar.Object.UI.js?v=fcc-ui-213';
 import { SidebarObjectPostProcess } from './Sidebar.Object.PostProcess.js?v=fcc-ui-231';
 
 function SidebarObject( editor ) {

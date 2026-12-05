@@ -4,7 +4,7 @@ import { MenubarAdd } from './Menubar.Add.js?v=fcc-ui-188';
 import { MenubarEdit } from './Menubar.Edit.js';
 import { MenubarFile } from './Menubar.File.js?v=fcc-ui-220';
 import { MenubarView } from './Menubar.View.js?v=fcc-ui-241';
-import { MenubarRender } from './Menubar.Render.js?v=fcc-ui-232';
+import { MenubarRender } from './Menubar.Render.js?v=fcc-ui-233';
 import { MenubarHelp } from './Menubar.Help.js';
 import { MenubarStatus } from './Menubar.Status.js?v=fcc-ui-106';
 

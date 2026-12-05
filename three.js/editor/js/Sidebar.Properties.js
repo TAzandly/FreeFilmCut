@@ -1,6 +1,6 @@
 import { UITabbedPanel } from './libs/ui.js';
 
-import { SidebarObject } from './Sidebar.Object.js?v=fcc-ui-230';
+import { SidebarObject } from './Sidebar.Object.js?v=fcc-ui-232';
 import { SidebarGeometry } from './Sidebar.Geometry.js?v=fcc-ui-159';
 import { SidebarMaterial } from './Sidebar.Material.js?v=fcc-ui-159';
 import { SidebarScript } from './Sidebar.Script.js?v=fcc-ui-106';

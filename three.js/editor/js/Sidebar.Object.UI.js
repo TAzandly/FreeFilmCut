@@ -18,7 +18,7 @@ import {
 	DEFAULT_TEXT_FONT_URL,
 } from './ui/UIConstants.js?v=fcc-ui-108';
 import { rebindCanvasSubtree } from './ui/UIRectLayout.js?v=fcc-ui-150';
-import { syncUITextContent } from './ui/UIText.js?v=fcc-ui-234';
+import { syncUITextContent, persistFlowerTextureToProject } from './ui/UIText.js?v=fcc-ui-236';
 import {
 	createDefaultFlowerStyle,
 	createStrokeStackEntry,
@@ -43,7 +43,7 @@ import {
 
 import { isTextParamExposed, setTextParamExposed } from './ExposedParams.js?v=fcc-ui-108';
 import { SidebarObjectTextFx } from './Sidebar.Object.TextFx.js?v=fcc-ui-109';
-import { SidebarObjectTextAnim } from './Sidebar.Object.TextAnim.js?v=fcc-ui-144';
+import { SidebarObjectTextAnim } from './Sidebar.Object.TextAnim.js?v=fcc-ui-146';
 import { SidebarObjectTextStickers } from './Sidebar.Object.TextStickers.js?v=fcc-ui-211';
 import { listRenderTextureOptions } from './media/FccVideo.js?v=fcc-ui-207';
 
@@ -393,22 +393,81 @@ function SidebarObjectUI( editor ) {
 
 	const alignRow = new UIRow();
 	alignRow.add( new UIText( '对齐' ).setClass( 'Label' ).setWidth( '90px' ) );
-	const alignSelect = new UISelect().setWidth( '72px' ).setOptions( {
-		left: '左',
-		center: '中',
-		right: '右',
-		'vertical-left': '竖左',
-		'vertical-center': '竖中',
-		'vertical-right': '竖右',
-	} ).onChange( commitText );
-	alignRow.add( alignSelect );
-	const vAlignSelect = new UISelect().setWidth( '70px' ).setMarginLeft( '4px' ).setOptions( {
+	// CapCut-like six-way align (match NLE AlignButtons): 3 horizontal + 3 vertical.
+	const ALIGN_OPTS = [
+		{ id: 'left', title: '左', kind: 'h', xs: null },
+		{ id: 'center', title: '中', kind: 'h', xs: null },
+		{ id: 'right', title: '右', kind: 'h', xs: null },
+		{ id: 'vertical-left', title: '竖左', kind: 'v', xs: [ 4, 7, 10 ] },
+		{ id: 'vertical-center', title: '竖中', kind: 'v', xs: [ 7, 10, 13 ] },
+		{ id: 'vertical-right', title: '竖右', kind: 'v', xs: [ 14, 17, 20 ] },
+	];
+	let currentTextAlign = 'center';
+	const alignBtnById = {};
+	const alignBtnWrap = document.createElement( 'div' );
+	alignBtnWrap.style.cssText = 'display:inline-flex;flex-wrap:wrap;gap:2px;vertical-align:middle;';
+	function alignIconSvg( opt ) {
+
+		const heights = [ 14, 10, 12 ];
+		if ( opt.kind === 'v' ) {
+
+			return '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">'
+				+ opt.xs.map( ( x, i ) =>
+					'<rect x="' + x + '" y="' + ( ( 24 - heights[ i ] ) / 2 ) + '" width="2" height="' + heights[ i ] + '" rx="0.5"/>'
+				).join( '' )
+				+ '</svg>';
+
+		}
+		const x0 = opt.id === 'left' ? 4 : opt.id === 'right' ? 10 : 7;
+		return '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">'
+			+ heights.map( ( w, i ) =>
+				'<rect x="' + x0 + '" y="' + ( 5 + i * 5 ) + '" width="' + w + '" height="2" rx="0.5"/>'
+			).join( '' )
+			+ '</svg>';
+
+	}
+	function refreshAlignButtons() {
+
+		for ( const opt of ALIGN_OPTS ) {
+
+			const b = alignBtnById[ opt.id ];
+			if ( ! b ) continue;
+			const on = currentTextAlign === opt.id;
+			b.dom.style.background = on ? '#3a3a3a' : 'transparent';
+			b.dom.style.borderColor = on ? '#888' : 'transparent';
+			b.dom.style.color = on ? '#fff' : '#bbb';
+
+		}
+
+	}
+	for ( const opt of ALIGN_OPTS ) {
+
+		const b = new UIButton( '' );
+		b.dom.title = opt.title;
+		b.dom.setAttribute( 'aria-label', opt.title );
+		b.dom.innerHTML = alignIconSvg( opt );
+		b.dom.style.cssText += 'width:26px;height:26px;padding:2px;margin:0;border:1px solid transparent;border-radius:4px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;';
+		b.onClick( function () {
+
+			currentTextAlign = opt.id;
+			refreshAlignButtons();
+			commitText();
+
+		} );
+		alignBtnById[ opt.id ] = b;
+		alignBtnWrap.appendChild( b.dom );
+
+	}
+	alignRow.dom.appendChild( alignBtnWrap );
+	const vAlignSelect = new UISelect().setWidth( '70px' ).setMarginLeft( '6px' ).setOptions( {
 		top: '上',
 		middle: '中',
 		bottom: '下',
 	} ).onChange( commitText );
+	vAlignSelect.dom.title = '锚点（非竖排书写方向）';
 	alignRow.add( vAlignSelect );
 	textBlock.add( alignRow );
+	refreshAlignButtons();
 
 	const outlineEnRow = new UIRow().setMarginTop( '4px' );
 	outlineEnRow.add( new UIText( '描边宽' ).setClass( 'Label' ).setWidth( '90px' ) );
@@ -823,11 +882,29 @@ function SidebarObjectUI( editor ) {
 				try {
 
 					const buf = await file.arrayBuffer();
-					const blob = new Blob( [ buf ], { type: file.type || 'image/png' } );
-					const url = URL.createObjectURL( blob );
-					if ( ! editor._fccFlowerTexBytes ) editor._fccFlowerTexBytes = new Map();
-					editor._fccFlowerTexBytes.set( url, { name: file.name, buffer: buf, type: file.type || 'image/png' } );
-					curPath = url;
+					const mime = file.type || 'image/png';
+					// Durable path: assets/flower/<packId>/<file> in the bound project.
+					// Never store session blob: in flowerStyle — those die after refresh.
+					const object = editor.selected;
+					const style = object && getFccUI( object ) && getFccUI( object ).flowerStyle;
+					let rel = await persistFlowerTextureToProject( editor, {
+						buffer: buf,
+						name: file.name,
+						type: mime,
+						style: style,
+					} );
+					if ( ! rel ) {
+
+						// No project folder bound — session-only blob fallback.
+						const blob = new Blob( [ buf ], { type: mime } );
+						rel = URL.createObjectURL( blob );
+						if ( ! editor._fccFlowerTexBytes ) editor._fccFlowerTexBytes = new Map();
+						editor._fccFlowerTexBytes.set( rel, { name: file.name, buffer: buf, type: mime } );
+						console.warn( '[FreeFilmCut] flower texture saved as blob: (bind a project folder to use assets/flower/…)' );
+
+					}
+
+					curPath = rel;
 					curName = file.name;
 					nameLbl.setTextContent( file.name );
 					rtSelect.setValue( '' );
@@ -1428,7 +1505,7 @@ function SidebarObjectUI( editor ) {
 		}
 		ui.letterSpacing = letterNum.getValue();
 		ui.lineHeight = lineNum.getValue();
-		ui.align = alignSelect.getValue();
+		ui.align = currentTextAlign || 'center';
 		ui.verticalAlign = vAlignSelect.getValue();
 		// Legacy outline / shadow: scale widget values when fontSize changed, then write.
 		let olW = Number( outlineWidth.getValue() ) || 0;
@@ -1672,7 +1749,8 @@ function SidebarObjectUI( editor ) {
 			colorInput.setValue( ui.color || '#ffffff' );
 			letterNum.setValue( ui.letterSpacing != null ? ui.letterSpacing : 0 );
 			lineNum.setValue( ui.lineHeight != null ? ui.lineHeight : 1.2 );
-			alignSelect.setValue( ui.align || 'center' );
+			currentTextAlign = ui.align || 'center';
+			refreshAlignButtons();
 			vAlignSelect.setValue( ui.verticalAlign || 'middle' );
 			const ol = ui.outline || {};
 			outlineEn.setValue( !! ol.enabled );

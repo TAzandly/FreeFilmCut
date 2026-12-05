@@ -5,6 +5,7 @@
  * Pack postProcess is exposed via resolveActiveTextAnimPack + mergeTextFxWithPackPostProcess.
  */
 import type { Object3D } from "three";
+import { isVerticalTextAlign } from "@/text/align";
 import { getFccUI, isUIText } from "@/vfxpack/ui-overlay";
 import {
 	normalizeTextAnim,
@@ -279,12 +280,25 @@ export function applyActiveTextAnimPack({
 		ui.textAnim = animDoc;
 		ensureTextAnimOnUI(ui);
 		writeTrackOverrides(obj, payload, phaseLocalTime, loop);
+		const vertical = isVerticalTextAlign(String(ui.align || "center"));
 		const r =
 			rect && rect.w > 0
-				? rect
+				? {
+						w: rect.w,
+						// Vertical NLE: never inherit a short wrap height (fontSize*3).
+						h: vertical
+							? Number.POSITIVE_INFINITY
+							: (rect.h ?? (Number(ui.fontSize) || 48) * 3),
+					}
 				: {
-						w: Math.max(1, (Number(ui.fontSize) || 48) * Math.max(4, String(ui.text || "").length)),
-						h: Math.max(1, (Number(ui.fontSize) || 48) * 3),
+						w: Math.max(
+							1,
+							(Number(ui.fontSize) || 48) *
+								Math.max(4, String(ui.text || "").length),
+						),
+						h: vertical
+							? Number.POSITIVE_INFINITY
+							: Math.max(1, (Number(ui.fontSize) || 48) * 3),
 					};
 		applyTextAnim(obj, r);
 	});

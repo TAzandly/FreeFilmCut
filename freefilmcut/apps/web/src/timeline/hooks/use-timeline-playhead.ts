@@ -80,8 +80,13 @@ export function useTimelinePlayhead({
 		};
 	}, [ctrl, editor.playback]);
 
+	// Gate on ctrl.isActive: Timeline used to mount two useTimelinePlayhead
+	// instances (ruler + playhead handle). Global isScrubbing would arm BOTH
+	// edge-scroll loops; the idle controller's lastMouseClientX stayed 0, so
+	// mouseXRelative was far left of the viewport and scrollLeft jumped left
+	// on the first scrub after opening a project with restored scroll.
 	useEdgeAutoScroll({
-		isActive: isScrubbing,
+		isActive: isScrubbing && ctrl.isActive,
 		getMouseClientX: () => ctrl.getLastMouseClientX(),
 		rulerScrollRef,
 		tracksScrollRef,

@@ -10,6 +10,7 @@ import { EditorControls } from './EditorControls.js';
 import { ViewportControls } from './Viewport.Controls.js';
 import { ViewportInfo } from './Viewport.Info.js';
 import { ViewportSafeFrame } from './Viewport.SafeFrame.js';
+import { releaseRenderer } from './utils/releaseRenderer.js?v=fcc-ui-1';
 import { buildComposerForCamera, needsComposerRebuild, syncComposerParams, applyBokehSeekEnvelope, stackHasEnabledEffects } from './postprocessing/PostProcessStack.js?v=fcc-ui-231';
 import {
 	registerCustomEffectAssetResolver,
@@ -41,14 +42,14 @@ import {
 	getOwningCanvasRenderMode,
 	RENDER_MODE_CAMERA,
 } from './ui/UIConstants.js?v=fcc-ui-111';
-import { applyTextAnimsInScene } from './ui/TextAnimRuntime.js?v=fcc-ui-212';
+import { applyTextAnimsInScene } from './ui/TextAnimRuntime.js?v=fcc-ui-215';
 import {
 	applyTextStickersInScene,
 	sceneHasFrontTextStickers,
 	setTextStickerFrontRootsVisible,
 	withTextContentHiddenExceptFrontStickers,
 } from './ui/TextStickers.js?v=fcc-ui-211';
-import { applyTextGeomFxInScene } from './ui/TextGeomFx.js?v=fcc-ui-146';
+import { applyTextGeomFxInScene } from './ui/TextGeomFx.js?v=fcc-ui-147';
 import { disposeFccMedia, fccVideoPlaying, updateFccVideos } from './media/FccVideo.js?v=fcc-ui-207';
 import { FaceFxPreview } from './face-fx/FaceFxPreview.js?v=fcc-ui-252';
 import { bindFccAudio, resumeAndRouteVideos, syncFccListenerToCamera } from './media/FccAudio.js?v=fcc-ui-110';
@@ -575,8 +576,6 @@ function Viewport( editor ) {
 
 		if ( renderer !== null ) {
 
-			renderer.setAnimationLoop( null );
-
 			try {
 
 				pmremGenerator.dispose();
@@ -595,9 +594,15 @@ function Viewport( editor ) {
 
 			}
 
-			renderer.dispose();
+			const oldDom = renderer.domElement;
+			// dispose() alone does not lose the WebGL context — New/Open Project
+			// would accumulate contexts until the browser kills the oldest.
+			releaseRenderer( renderer );
+			if ( oldDom && oldDom.parentNode === container.dom ) {
 
-			container.dom.removeChild( renderer.domElement );
+				container.dom.removeChild( oldDom );
+
+			}
 
 		}
 

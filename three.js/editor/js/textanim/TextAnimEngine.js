@@ -13,7 +13,7 @@
  */
 
 import { getTextAnimDescriptor } from './TextAnimRegistry.js';
-import { easeSample, clamp01 } from './TextAnimTypes.js?v=fcc-tanim-24';
+import { easeSample, clamp01 } from './TextAnimTypes.js?v=fcc-tanim-25';
 import { applyAnimEase } from '../anim/AnimEase.js';
 
 /** @returns {{offsetX:number,offsetY:number,rotateX:number,rotateY:number,rotateZ:number,scaleX:number,scaleY:number,opacity:number,charProgress:number}} */

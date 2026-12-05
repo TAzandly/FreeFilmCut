@@ -139,7 +139,10 @@ if exist "%LOCK%" (
 REM Next/Turbopack can OOM-restart mid-chunk and leave /projects stuck on skeletons.
 if not defined NODE_OPTIONS set "NODE_OPTIONS=--max-old-space-size=8192"
 
-start "FreeFilmCut-OpenBrowser" cmd /c "timeout /t 8 /nobreak >nul & start %APP_URL%"
+REM Open browser only after the HTTP server answers (not a fixed sleep).
+echo [INFO] Starting Next.js — browser opens when the server is ready ...
+start "FreeFilmCut-OpenBrowser" /min powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+  "$u = '%APP_URL%'; $deadline = (Get-Date).AddMinutes(5); Write-Host ('Waiting for ' + $u + ' ...'); while ((Get-Date) -lt $deadline) { try { $r = Invoke-WebRequest -Uri $u -UseBasicParsing -TimeoutSec 3; if ($null -ne $r -and [int]$r.StatusCode -ge 200) { Start-Process $u; Write-Host ('Ready (' + $r.StatusCode + ') — opened browser.'); exit 0 } } catch { }; Start-Sleep -Seconds 1 }; Write-Host 'Timed out waiting for server (5 min). Open the URL manually.'; exit 1"
 bun run dev:web
 set "EC=%ERRORLEVEL%"
 echo.

@@ -6,7 +6,7 @@ import { exportTextAnimPack, formatTextAnimPackExportMessage, promptTextAnimPack
 import { exportTextTemplatePack, formatTextTemplatePackExportMessage, promptTextTemplatePackOptions } from './TextTemplatePackExporter.js?v=fcc-ui-217';
 import { suggestProjectTitle } from './ProjectFolder.js?v=fcc-ui-106';
 import { flushFreecapcutAnimsToProject } from './anim/FreeCapCutAnimCore.js?v=fcc-anim-20';
-import { flushUITextFontsToProject } from './ui/UIText.js?v=fcc-ui-234';
+import { flushUITextFontsToProject } from './ui/UIText.js?v=fcc-ui-235';
 import { flushFccVideosToProject } from './media/FccVideo.js?v=fcc-ui-207';
 import { flushTimelinesToProject } from './timeline/FccTimelineIO.js?v=fcc-ui-250';
 

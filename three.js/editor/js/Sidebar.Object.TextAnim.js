@@ -23,14 +23,14 @@ import {
 	createDefaultComponent,
 	TEXTANIM_MAX_COMPONENTS,
 	orderTextAnimComponents,
-} from './textanim/TextAnimTypes.js?v=fcc-tanim-24';
+} from './textanim/TextAnimTypes.js?v=fcc-tanim-25';
 import {
 	getTextAnimDescriptor,
 	listTextAnims,
 } from './textanim/TextAnimRegistry.js';
 // Builtins register via TextAnimTypes side-effect — do not import Builtins again
 // (mismatched ?v= URLs would double-register into the same Map).
-import { clearTextAnimPreview } from './ui/TextAnimRuntime.js?v=fcc-ui-212';
+import { clearTextAnimPreview } from './ui/TextAnimRuntime.js?v=fcc-ui-215';
 import {
 	addDefaultProgressKeys,
 	removeTextAnimComponentTracks,
@@ -339,6 +339,12 @@ function SidebarObjectTextAnim( editor ) {
 		const comp = createDefaultComponent( anim, type );
 		anim.components.push( comp );
 		orderTextAnimComponents( anim );
+		if ( ! anim.enabled ) {
+
+			anim.enabled = true;
+			enabledCb.setValue( true );
+
+		}
 
 		// in: 0→1 from the playhead; out: same with easeIn; loop: a single 1.
 		const obj = currentText();
@@ -623,6 +629,8 @@ function SidebarObjectTextAnim( editor ) {
 					.onChange( () => {
 
 						comp.channels[ ch ] = cb.getValue();
+						// Rebuild param rows — off channels hide their editors.
+						refresh();
 						dirty( true );
 
 					} );

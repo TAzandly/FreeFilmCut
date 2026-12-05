@@ -23,14 +23,14 @@ import {
 	normalizeTextAnim,
 	ensureTextAnimOnUI,
 	orderTextAnimComponents,
-} from '../textanim/TextAnimTypes.js?v=fcc-tanim-24';
+} from '../textanim/TextAnimTypes.js?v=fcc-tanim-25';
 
 import {
 	sampleTextAnim,
 	sampleTextPassOps,
 	findPassOp,
 	textAnimNeedsCharSplit,
-} from '../textanim/TextAnimEngine.js?v=fcc-tanim-24';
+} from '../textanim/TextAnimEngine.js?v=fcc-tanim-25';
 
 export { TEXTANIM_FORMAT, TEXTANIM_FORMAT_V1 };
 export { TEXTANIM_EASES, TEXTANIM_ORDERS, TEXTANIM_WIPE_DIRS, TEXTANIM_LOOPS };

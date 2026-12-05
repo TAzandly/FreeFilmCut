@@ -40,7 +40,7 @@ import {
 	getCachedLocalFontUrl,
 	looksLikeFontUrlOrPackPath,
 } from "@/fonts/local-fonts";
-import { parseTextAlign } from "@/text/align";
+import { isVerticalTextAlign, parseTextAlign } from "@/text/align";
 
 export { FCC_DEFAULT_TROIKA_FONT, getDefaultTroikaFont };
 export { looksLikeFontUrlOrPackPath };
@@ -712,11 +712,16 @@ export function timelinePropsToFccUI(props: TimelineFlowerTextProps) {
 		flowerStyle: props.flowerStyle,
 		flowerBaseFontSize: props.flowerBaseFontSize,
 		flowerDesignCanvasHeight: props.flowerDesignCanvasHeight,
+		textTemplatePackId: props.textTemplatePackId ?? null,
 		textFxStack: props.textFxStack,
 		textStickers: props.textStickers ?? null,
+		// Vertical: do not encode fontSize*3 as a wrap box — that forced multi-column
+		// Troika while selection measure stayed single-column.
 		sizeDelta: [
 			Math.max(1, props.canvasWidth * 0.9),
-			Math.max(1, props.scaledFontSize * 3),
+			isVerticalTextAlign(align)
+				? 1e9
+				: Math.max(1, props.scaledFontSize * 3),
 		] as [number, number],
 		anchorMin: [0.5, 0.5] as [number, number],
 		anchorMax: [0.5, 0.5] as [number, number],
@@ -832,7 +837,7 @@ export function contentHashForFlowerText(props: TimelineFlowerTextProps): string
 		slots: props.textSlots,
 		cw: props.canvasWidth,
 		ch: props.canvasHeight,
-		rev: 68, // multi-slot template text per UIText uuid
+		rev: 69, // graft pack texture bytes onto synthetic flower packs
 	});
 }
 

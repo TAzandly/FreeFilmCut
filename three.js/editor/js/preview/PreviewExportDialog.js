@@ -9,9 +9,9 @@ import {
 } from './PreviewCapture.js?v=fcc-ui-232';
 import { normalizeStickerMotion } from '../sticker-motion/StickerMotion.js?v=fcc-ui-106';
 import { applyAllEditorAnims } from '../anim/FreeCapCutAnimCore.js?v=fcc-anim-20';
-import { applyTextAnimsInScene } from '../ui/TextAnimRuntime.js?v=fcc-ui-212';
+import { applyTextAnimsInScene } from '../ui/TextAnimRuntime.js?v=fcc-ui-215';
 import { applyTextStickersInScene } from '../ui/TextStickers.js?v=fcc-ui-211';
-import { applyTextGeomFxInScene } from '../ui/TextGeomFx.js?v=fcc-ui-146';
+import { applyTextGeomFxInScene } from '../ui/TextGeomFx.js?v=fcc-ui-147';
 
 const MAX_GIF_FRAMES = 80;
 

@@ -16,8 +16,13 @@
 import * as THREE from 'three';
 import { Text } from 'troika-three-text';
 import { getFccUI, isUIText } from './UIConstants.js?v=fcc-ui-108';
-import { FCC_FLOWER_FACE, FCC_TEXT_MESH } from './UIText.js?v=fcc-ui-234';
-import { FCC_TEXTANIM_ROOT, FCC_TEXTANIM_LAYOUT } from './TextAnimRuntime.js?v=fcc-ui-212';
+import { FCC_FLOWER_FACE, FCC_TEXT_MESH } from './UIText.js?v=fcc-ui-235';
+import {
+	FCC_TEXTANIM_ROOT,
+	FCC_TEXTANIM_LAYOUT,
+	isVerticalTextAlign,
+} from './TextAnimRuntime.js?v=fcc-ui-215';
+import { layoutVerticalText } from './vertical-layout.js?v=fcc-ui-210';
 import {
 	ensureTextAnimOnUI,
 	sampleWipeRevealProgress,
@@ -381,8 +386,54 @@ function childByName( parent, name ) {
 
 }
 
+/** Vertical writing-mode AABB from layoutVerticalText (Y-up text-root space). */
+function boundsFromVerticalUi( group ) {
+
+	const ui = getFccUI( group );
+	if ( ! ui || ! isVerticalTextAlign( String( ui.align || 'center' ) ) ) return null;
+	const fontSize = Number( ui.fontSize ) > 0 ? Number( ui.fontSize ) : 48;
+	const letterSpacing = Number( ui.letterSpacing ) || 0;
+	const lineHeight = Number( ui.lineHeight ) > 0 ? Number( ui.lineHeight ) : 1.2;
+	const columnGap = Math.max( 0, ( lineHeight - 1 ) * fontSize );
+	const text = ui.text != null ? String( ui.text ) : '';
+	// Same no-wrap policy as UIText / NLE.
+	const layout = layoutVerticalText( {
+		text,
+		fontSize,
+		letterSpacing,
+		columnGap,
+		maxColumnHeight: Number.POSITIVE_INFINITY,
+		blockAlign: ui.align,
+	} );
+	if ( ! layout || ! layout.glyphs || ! layout.glyphs.length ) return null;
+	if ( ! ( layout.width > 1e-4 ) || ! ( layout.height > 1e-4 ) ) return null;
+	const half = fontSize * 0.5;
+	let minX = Infinity;
+	let minY = Infinity;
+	let maxX = - Infinity;
+	let maxY = - Infinity;
+	for ( let i = 0; i < layout.glyphs.length; i ++ ) {
+
+		const g = layout.glyphs[ i ];
+		const cx = g.x;
+		const cy = layout.height / 2 - g.y;
+		minX = Math.min( minX, cx - half );
+		maxX = Math.max( maxX, cx + half );
+		minY = Math.min( minY, cy - half );
+		maxY = Math.max( maxY, cy + half );
+
+	}
+	if ( ! ( maxX - minX > 1e-4 && maxY - minY > 1e-4 ) ) return null;
+	const pad = Math.max( 2, Math.max( maxX - minX, maxY - minY ) * 0.06 );
+	return { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad };
+
+}
+
 /** Rest-pose ink box of the whole string in text-root space. */
 function textRootBounds( group ) {
+
+	const vertical = boundsFromVerticalUi( group );
+	if ( vertical ) return vertical;
 
 	// Char split: the hidden layout Troika holds the full-string layout.
 	const animRoot = childByName( group, FCC_TEXTANIM_ROOT );
@@ -434,6 +485,22 @@ function collectTroikaMeshes( group, out ) {
 
 }
 
+/** Horizontal → L/R; vertical → T/B (keep in sync with clip-char-sync wipeDirectionForWritingMode). */
+function wipeDirectionForWritingMode( direction, align ) {
+
+	const dir = String( direction || 'ltr' );
+	const vertical = isVerticalTextAlign( String( align || 'center' ) );
+	if ( vertical ) {
+
+		if ( dir === 'btt' || dir === 'rtl' ) return 'btt';
+		return 'ttb';
+
+	}
+	if ( dir === 'btt' || dir === 'rtl' ) return 'rtl';
+	return 'ltr';
+
+}
+
 function sampleGeomFx( group ) {
 
 	const ui = getFccUI( group );
@@ -449,6 +516,11 @@ function sampleGeomFx( group ) {
 		+ Math.abs( Number( bend.rotateZ ) || 0 ) ) * clamp01( bend.progress );
 	const bendOn = bend.enabled && bendAmount > 1e-5;
 	if ( ! wipe.enabled && ! bendOn ) return null;
+	if ( wipe.enabled ) {
+
+		wipe.direction = wipeDirectionForWritingMode( wipe.direction, ui.align );
+
+	}
 	return { wipe: wipe.enabled ? wipe : null, bend: bendOn ? bend : null };
 
 }

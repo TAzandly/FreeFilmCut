@@ -281,7 +281,7 @@ function buildSig( ui, rect ) {
 		flowerStyle: ui.flowerStyle || null,
 		w: rect && rect.w,
 		h: rect && rect.h,
-		flowerWithChar: 5, // vertical layout caret centers + char LS=0
+		flowerWithChar: 6, // vertical carets: no fontSize*3 wrap (match Troika)
 	} );
 
 }

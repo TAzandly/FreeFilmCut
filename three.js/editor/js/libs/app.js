@@ -27,8 +27,18 @@ const APP = {
 
 			if ( renderer !== undefined ) {
 
-				renderer.dispose();
-				dom.removeChild( renderer.domElement );
+				const oldDom = renderer.domElement;
+				try {
+
+					if ( typeof renderer.forceContextLoss === 'function' ) renderer.forceContextLoss();
+
+				} catch ( e ) { /* ignore */ }
+				try {
+
+					renderer.dispose();
+
+				} catch ( e ) { /* ignore */ }
+				if ( oldDom && oldDom.parentNode === dom ) dom.removeChild( oldDom );
 				this.canvas = null;
 
 			}
@@ -261,7 +271,17 @@ const APP = {
 
 			if ( renderer ) {
 
-				renderer.dispose();
+				try {
+
+					if ( typeof renderer.forceContextLoss === 'function' ) renderer.forceContextLoss();
+
+				} catch ( e ) { /* ignore */ }
+				try {
+
+					renderer.dispose();
+
+				} catch ( e ) { /* ignore */ }
+				renderer = undefined;
 
 			}
 

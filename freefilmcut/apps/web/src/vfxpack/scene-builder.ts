@@ -12,6 +12,8 @@ import {
 } from "@/vfxpack/text-fake-style";
 
 import type { LoadedVfxPack, VfxSceneNode } from "@/vfxpack/types";
+import { resolvePackMediaUrl } from "@/vfxpack/pack-media-url";
+import { lookupPack } from "@/vfxpack/pack-registry";
 import { getDefaultTroikaFont } from "@/fonts/default-troika-font";
 import {
 	ensureBelowInputUniforms,
@@ -48,7 +50,7 @@ import {
 	uvModeToPerCharUniform,
 	type FlowerStyle,
 } from "@/vfxpack/flower-style";
-import { isVerticalTextAlign, verticalBlockHorizontalAlign } from "@/text/align";
+import { isVerticalTextAlign } from "@/text/align";
 import {
 	applyTroikaVerticalColumnLayout,
 	layoutUiVerticalText,
@@ -554,21 +556,42 @@ export async function buildPackScene({
 					if (
 						texPath.startsWith("http") ||
 						texPath.startsWith("blob:") ||
-						texPath.startsWith("data:")
+						texPath.startsWith("data:") ||
+						texPath.startsWith("rt:")
 					) {
 						return texPath;
 					}
-					const fromUrl = pack.objectUrls.get(texPath);
-					if (fromUrl) return fromUrl;
-					const bytes = pack.files.get(texPath);
-					if (bytes) {
-						const copy = bytes.slice();
-						const blob = new Blob([copy], { type: "image/png" });
-						const url = URL.createObjectURL(blob);
-						pack.objectUrls.set(texPath, url);
-						return url;
+					const local = resolvePackMediaUrl(pack, texPath);
+					if (local) return local;
+					// Timeline synthetic packs may miss graft; fall back to art-text source pack.
+					const tid =
+						(fccUI as { textTemplatePackId?: string | null })
+							.textTemplatePackId ||
+						(fccUI as { __fccTextTemplatePackId?: string | null })
+							.__fccTextTemplatePackId ||
+						null;
+					if (typeof tid === "string" && tid) {
+						const source = lookupPack(tid);
+						if (source) {
+							// Prefer grafting bytes onto the active pack, then resolve locally.
+							for (const [k, bytes] of source.files) {
+								const rel = k.replace(/^pack\//, "");
+								if (!rel || pack.files.has(rel)) continue;
+								if (
+									/\.(png|jpe?g|webp|gif|bmp)$/i.test(rel.toLowerCase())
+								) {
+									pack.files.set(rel, bytes);
+								}
+							}
+							const minted = resolvePackMediaUrl(pack, texPath, {
+								preferFreshFromFiles: true,
+							});
+							if (minted) return minted;
+							const fromSource = resolvePackMediaUrl(source, texPath);
+							if (fromSource) return fromSource;
+						}
 					}
-					return texPath;
+					return "";
 				};
 
 				const flowerTexLoader = new THREE.TextureLoader();
@@ -632,7 +655,35 @@ const loadFlowerTex = (
 			cb(tex);
 		},
 		undefined,
-		() => cb(null),
+		() => {
+			// Dead/revoked blob: drop cached URL and rebuild from pack.files once.
+			const clean = path.replace(/^pack\//, "");
+			const stale = pack.objectUrls.get(clean) || pack.objectUrls.get(path);
+			if (stale && stale === url) {
+				pack.objectUrls.delete(clean);
+				pack.objectUrls.delete(path);
+				const retry = resolvePackMediaUrl(pack, path, {
+					preferFreshFromFiles: true,
+				});
+				if (retry && retry !== url) {
+					flowerTexLoader.load(
+						retry,
+						(tex) => {
+							tex.colorSpace = THREE.SRGBColorSpace;
+							tex.wrapS = THREE.RepeatWrapping;
+							tex.wrapT = THREE.RepeatWrapping;
+							tex.needsUpdate = true;
+							flowerTexCache.set(retry, tex);
+							cb(tex);
+						},
+						undefined,
+						() => cb(null),
+					);
+					return;
+				}
+			}
+			cb(null);
+		},
 	);
 };
 
@@ -1423,10 +1474,14 @@ if (uFccTexUse > 0.5) {
 								| { fccTextureUniforms?: { uFccTexUse: { value: number } } }
 								| undefined;
 							if (ud?.fccTextureUniforms) ud.fccTextureUniforms.uFccTexUse.value = 0;
+							// Async TextureLoader may finish after Troika sync already
+							// bumped epoch — wake preview again so the first scrub shows tex.
+							bumpFlowerTextFrameEpoch();
 							return;
 						}
 						applyWithMap(map);
 						stampFlowerTexRtSlot(resolveTroikaFaceMaterial(troika), path);
+						bumpFlowerTextFrameEpoch();
 					};
 
 					if (!path) {
@@ -1509,12 +1564,9 @@ if (uFccTexUse > 0.5) {
 						Number(troika.sdfGlyphSize) || 0,
 						FCC_TROIKA_SDF_GLYPH_SIZE,
 					);
-					const blockH = vertical
-						? verticalBlockHorizontalAlign(align)
-						: align;
-					troika.anchorX =
-						blockH === "left" ? "left" : blockH === "right" ? "right" : "center";
 					if (vertical) {
+						// Column x is center from layoutVerticalText.
+						troika.anchorX = "center";
 						troika.anchorY = "top";
 						troika.textAlign = "center";
 						troika.letterSpacing = 0;
@@ -1524,6 +1576,8 @@ if (uFccTexUse > 0.5) {
 						troika.overflowWrap = "normal";
 						troika.text = "";
 					} else {
+						troika.anchorX =
+							align === "left" || align === "right" ? align : "center";
 						troika.anchorY =
 							vAlign === "top" ? "top" : vAlign === "bottom" ? "bottom" : "middle";
 						troika.textAlign =
@@ -2011,10 +2065,16 @@ if (uFccTexUse > 0.5) {
 					const g = target?.group ?? group;
 					const ui = target?.ui ?? fccUI;
 					const w = rect?.w ?? Number(ui.sizeDelta?.[0]) ?? 400;
-					const h =
-						rect?.h ??
-						Number(ui.sizeDelta?.[1]) ??
-						(Number(ui.fontSize) > 0 ? Number(ui.fontSize) : 48) * 3;
+					const verticalSync = isVerticalTextAlign(
+						String(ui.align ?? "center"),
+					);
+					// Vertical NLE: never feed sizeDelta[1]=fontSize*3 as wrap height
+					// (that desyncs Troika columns from measureTextElement bbox).
+					const h = verticalSync
+						? Number.POSITIVE_INFINITY
+						: (rect?.h ??
+							Number(ui.sizeDelta?.[1]) ??
+							(Number(ui.fontSize) > 0 ? Number(ui.fontSize) : 48) * 3);
 					// Char-split owns drawing: never rebuild/re-show parent Effect stack.
 					// (layoutAllCanvases / compositor sync used to race Troika callbacks → double text)
 					const hideOrig = !!(g.userData as { __fccTextAnimHideOriginals?: boolean })
@@ -2045,7 +2105,7 @@ if (uFccTexUse > 0.5) {
 						flowerBaseFontSize: ui.flowerBaseFontSize ?? null,
 						w,
 						h,
-						verticalTroikaColumns: 1, // sig rev bump (cache bust); not live column count
+						verticalTroikaColumns: 3, // sig rev: no sizeDelta wrap (match measure bbox)
 						innerFaceMask: 4, // fcc-ui-70 stencil Face clip
 						strokeContentPaint: 5, // fcc-ui-81 SDF expand underlay
 						effectStack: 1, // fcc-ui-84 free-order stack

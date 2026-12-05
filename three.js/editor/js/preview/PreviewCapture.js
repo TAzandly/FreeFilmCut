@@ -11,9 +11,9 @@ import { applyGlobalScreenParamsToMaterials, applyGlobalScreenParamsToObject3D }
 import { updateFccVideos } from '../media/FccVideo.js?v=fcc-ui-207';
 import { renderStickerMotionPreview } from '../sticker-motion/StickerMotionPreview.js?v=fcc-ui-106';
 import { normalizeStickerMotion, sampleStickerMotion } from '../sticker-motion/StickerMotion.js?v=fcc-ui-106';
-import { applyTextAnimsInScene } from '../ui/TextAnimRuntime.js?v=fcc-ui-212';
+import { applyTextAnimsInScene } from '../ui/TextAnimRuntime.js?v=fcc-ui-215';
 import { applyTextStickersInScene } from '../ui/TextStickers.js?v=fcc-ui-211';
-import { applyTextGeomFxInScene } from '../ui/TextGeomFx.js?v=fcc-ui-146';
+import { applyTextGeomFxInScene } from '../ui/TextGeomFx.js?v=fcc-ui-147';
 
 const MIN_SIZE = 16;
 const MAX_SIZE = 1280;

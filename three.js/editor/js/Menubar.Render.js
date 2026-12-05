@@ -5,6 +5,7 @@ import { UIPanel, UIRow, UIButton, UIInteger, UISelect, UIText } from './libs/ui
 import { ViewportPathtracer } from './Viewport.Pathtracer.js';
 import { APP } from './libs/app.js';
 import { showPreviewExportDialog } from './preview/PreviewExportDialog.js?v=fcc-ui-232';
+import { releaseRenderer } from './utils/releaseRenderer.js?v=fcc-ui-1';
 
 function MenubarRender( editor ) {
 
@@ -274,8 +275,6 @@ class RenderImageDialog {
 				case 'solid':
 
 					renderer.render( scene, camera );
-					renderer.dispose();
-
 					break;
 
 				case 'realistic':
@@ -326,6 +325,13 @@ class RenderImageDialog {
 					break;
 
 			}
+
+			// Keep the popup pixels; lose the WebGL context only when the window closes.
+			output.addEventListener( 'beforeunload', () => {
+
+				releaseRenderer( renderer );
+
+			} );
 
 			this.close();
 

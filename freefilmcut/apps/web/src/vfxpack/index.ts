@@ -8,6 +8,11 @@ export type {
 	PrimaryVfxPackType,
 } from "@/vfxpack/types";
 export { loadVfxPackFromFile, revokePackObjectUrls } from "@/vfxpack/load-pack";
+export {
+	resolvePackMediaUrl,
+	graftPackMediaAssets,
+	stripPackPrefix,
+} from "@/vfxpack/pack-media-url";
 export { importVfxPackFiles } from "@/vfxpack/import-vfxpack-files";
 export {
 	persistUserVfxPackFile,
@@ -240,6 +245,11 @@ export {
 	getFlowerPackPresetsSnapshot,
 	getFlowerPackPreset,
 	invalidateFlowerPackCatalog,
+	upsertFlowerPackPreset,
+	getFlowerPackCatalogEpoch,
+	subscribeFlowerPackCatalog,
+	presetFromLoadedArtTextPack,
+	mergeUserArtTextIntoFlowerCatalog,
 	bindStyleToPackDir,
 	extractFlowerStyleFromVfxpackBytes,
 	FLOWER_CATALOG_REV,

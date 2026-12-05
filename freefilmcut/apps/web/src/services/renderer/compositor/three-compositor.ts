@@ -3325,12 +3325,10 @@ class ThreeCompositor {
 					props: liveProps,
 				});
 				if (sourcePack) {
-					for (const [k, v] of sourcePack.files) {
-						if (!pack.files.has(k)) pack.files.set(k, v);
-					}
-					for (const [k, v] of sourcePack.objectUrls) {
-						if (!pack.objectUrls.has(k)) pack.objectUrls.set(k, v);
-					}
+					const { graftPackMediaAssets } = await import(
+						"@/vfxpack/pack-media-url"
+					);
+					graftPackMediaAssets({ source: sourcePack, dest: pack });
 				}
 				const built = await buildPackScene({
 					pack,
@@ -3657,8 +3655,9 @@ class ThreeCompositor {
 				});
 				sync({
 					w: Math.max(1, props.canvasWidth * 0.9),
+					// Vertical: no wrap box (match scene-builder / measure).
 					h: isVerticalTextAlign(textAlign)
-						? Math.max(1, props.canvasHeight * 0.9)
+						? Number.POSITIVE_INFINITY
 						: Math.max(1, props.scaledFontSize * 3),
 				});
 			}
@@ -3705,6 +3704,10 @@ class ThreeCompositor {
 					ppSourcePayload = holdPayload;
 				}
 			}
+			const textAlignForAnim = parseTextAlign({
+				value: props.textAlign,
+				fallback: "center",
+			});
 			const uiPose = applyActiveTextAnimPack({
 				root: built.root,
 				textAnims: textAnimsForClip,
@@ -3713,7 +3716,11 @@ class ThreeCompositor {
 				payloadForPack: textAnimPayloadForPack,
 				rect: {
 					w: Math.max(1, props.canvasWidth * 0.9),
-					h: Math.max(1, props.scaledFontSize * 3),
+					// Must match vertical Troika (no fontSize*3 wrap) or char bases
+					// land on a multi-column grid while glyphs stay single-column.
+					h: isVerticalTextAlign(textAlignForAnim)
+						? Number.POSITIVE_INFINITY
+						: Math.max(1, props.scaledFontSize * 3),
 				},
 			});
 			// ui.* tracks only (sampleUiOnlyPose). Char offsets stay on char groups —

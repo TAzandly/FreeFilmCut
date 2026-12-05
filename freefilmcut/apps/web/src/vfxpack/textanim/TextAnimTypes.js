@@ -150,6 +150,21 @@ export function createDefaultComponent( anim, type ) {
 		comp.selector.ease = 'linear';
 
 	}
+	// Schema defaults are rest; new in/out comps need a far start/end pose so
+	// progress-only keys actually move glyphs.
+	if ( type === 'charIn' ) {
+
+		comp.params.opacity = 0;
+		comp.params.offsetY = - 36;
+		comp.params.scale = 0.55;
+
+	} else if ( type === 'charOut' ) {
+
+		comp.params.opacity = 0;
+		comp.params.offsetY = 36;
+		comp.params.scale = 0.55;
+
+	}
 	return comp;
 
 }

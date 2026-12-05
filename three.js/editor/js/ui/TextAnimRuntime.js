@@ -22,7 +22,7 @@ import {
 import {
 	applyTroikaFromUI,
 	syncUITextContent,
-} from './UIText.js?v=fcc-ui-234';
+} from './UIText.js?v=fcc-ui-235';
 import {
 	ensureTextAnimOnUI,
 	sampleTextAnim,
@@ -103,15 +103,15 @@ function layoutUiVerticalForCarets( ui, rect ) {
 	const letterSpacing = Number( ui.letterSpacing ) || 0;
 	const lineHeight = Number( ui.lineHeight ) > 0 ? Number( ui.lineHeight ) : 1.2;
 	const columnGap = Math.max( 0, ( lineHeight - 1 ) * fontSize );
-	const maxColumnHeight = rect && rect.h > 0
-		? rect.h
-		: ( ui.sizeDelta && ui.sizeDelta[ 1 ] ) || fontSize * 3;
+	const text = ui.text != null ? String( ui.text ) : '';
+	void rect;
+	// Same no-wrap policy as UIText / NLE vertical-troika-sync.
 	return layoutVerticalText( {
-		text: ui.text != null ? String( ui.text ) : '',
+		text,
 		fontSize,
 		letterSpacing,
 		columnGap,
-		maxColumnHeight,
+		maxColumnHeight: Number.POSITIVE_INFINITY,
 		blockAlign: align,
 	} );
 
@@ -159,7 +159,7 @@ function buildVerticalCaretPositions( ui, rect ) {
 
 }
 
-function readCaretPositionsForTextAnim( ui, rect, layoutSrc ) {
+export function readCaretPositionsForTextAnim( ui, rect, layoutSrc ) {
 
 	if ( isVerticalTextAlign( String( ui.align || 'center' ) ) ) {
 
@@ -169,6 +169,8 @@ function readCaretPositionsForTextAnim( ui, rect, layoutSrc ) {
 	return readCaretPositions( layoutSrc );
 
 }
+
+export { isVerticalTextAlign };
 
 function copyTroikaTypesetMetrics( dst, src ) {
 
@@ -330,7 +332,7 @@ function buildSig( ui, rect ) {
 		flowerStyle: ui.flowerStyle || null,
 		w: rect && rect.w,
 		h: rect && rect.h,
-		flowerWithChar: 3, // vertical layout caret centers + char LS=0
+		flowerWithChar: 4, // vertical carets: no fontSize*3 / sizeDelta wrap
 	} );
 
 }

@@ -17,6 +17,11 @@ const DEFAULT_GAP = 8;
 const DEFAULT_ROW_EXTRA = 28; // label under card
 const OVERSCAN = 4;
 
+export type VirtualGridItem = {
+	id: string;
+	updatedAt?: number;
+};
+
 export function LazyCatalogThumb({
 	entry,
 	className,
@@ -77,16 +82,16 @@ export function LazyCatalogThumb({
 	);
 }
 
-type GridRowProps = {
-	items: PackCatalogEntry[];
+type GridRowProps<T extends VirtualGridItem> = {
+	items: T[];
 	columnCount: number;
 	gap: number;
-	renderItem: (entry: PackCatalogEntry) => ReactNode;
+	renderItem: (entry: T) => ReactNode;
 	onNearEnd?: () => void;
 	rowCount: number;
 };
 
-function GridRow({
+function GridRow<T extends VirtualGridItem>({
 	index,
 	style,
 	items,
@@ -95,7 +100,7 @@ function GridRow({
 	renderItem,
 	onNearEnd,
 	rowCount,
-}: RowComponentProps<GridRowProps>) {
+}: RowComponentProps<GridRowProps<T>>) {
 	useEffect(() => {
 		if (index >= rowCount - 2) onNearEnd?.();
 	}, [index, rowCount, onNearEnd]);
@@ -124,11 +129,13 @@ function GridRow({
 	);
 }
 
-function GridRowComponent(props: RowComponentProps<GridRowProps>) {
+function GridRowComponent<T extends VirtualGridItem>(
+	props: RowComponentProps<GridRowProps<T>>,
+) {
 	return GridRow(props);
 }
 
-export function VirtualResourceGrid({
+export function VirtualResourceGrid<T extends VirtualGridItem>({
 	items,
 	renderItem,
 	hasMore,
@@ -139,8 +146,8 @@ export function VirtualResourceGrid({
 	className,
 	empty,
 }: {
-	items: PackCatalogEntry[];
-	renderItem: (entry: PackCatalogEntry) => ReactNode;
+	items: T[];
+	renderItem: (entry: T) => ReactNode;
 	hasMore?: boolean;
 	onLoadMore?: () => void;
 	minCellWidth?: number;

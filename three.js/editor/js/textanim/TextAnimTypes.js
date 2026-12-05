@@ -29,7 +29,7 @@ import {
 	defaultSelector,
 } from './TextAnimRegistry.js';
 
-import './TextAnimBuiltins.js?v=fcc-tanim-24';
+import './TextAnimBuiltins.js?v=fcc-tanim-25';
 
 export const TEXTANIM_FORMAT = 'freecapcut.textanim/3';
 export const TEXTANIM_FORMAT_V2 = 'freecapcut.textanim/2';
@@ -148,6 +148,21 @@ export function createDefaultComponent( anim, type ) {
 
 		comp.selector.delay = 0;
 		comp.selector.ease = 'linear';
+
+	}
+	// Schema defaults are rest; new in/out comps need a far start/end pose so
+	// progress-only keys (addDefaultProgressKeys) actually move glyphs.
+	if ( type === 'charIn' ) {
+
+		comp.params.opacity = 0;
+		comp.params.offsetY = - 36;
+		comp.params.scale = 0.55;
+
+	} else if ( type === 'charOut' ) {
+
+		comp.params.opacity = 0;
+		comp.params.offsetY = 36;
+		comp.params.scale = 0.55;
 
 	}
 	return comp;

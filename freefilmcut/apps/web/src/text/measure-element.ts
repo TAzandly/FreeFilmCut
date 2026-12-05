@@ -7,7 +7,8 @@ import { DEFAULT_FONT_SIZE } from "./typography";
 import {
 	getTextVisualRect,
 } from "./layout";
-import { parseTextAlign, type TextAlign } from "@/text/align";
+import { isVerticalTextAlign, parseTextAlign, type TextAlign } from "@/text/align";
+import { layoutVerticalText } from "@/text/vertical-layout";
 import {
 	measureTextLayout,
 	type MeasuredTextLayout,
@@ -117,15 +118,42 @@ export function measureTextElement({
 		}),
 	};
 
+	// Selection/handles must match Troika vertical columns (not horizontal measure).
+	// Same no-wrap policy as layoutUiVerticalText (single column unless authored box).
+	const block = isVerticalTextAlign(text.textAlign)
+		? (() => {
+				void canvasHeight;
+				const fontSize = measuredLayout.scaledFontSize;
+				const letterSpacing = measuredLayout.letterSpacing;
+				const lineHeight =
+					text.lineHeight ?? DEFAULTS.text.lineHeight;
+				const columnGap = Math.max(0, (lineHeight - 1) * fontSize);
+				const vLayout = layoutVerticalText({
+					text: text.content,
+					fontSize,
+					letterSpacing,
+					columnGap,
+					maxColumnHeight: Number.POSITIVE_INFINITY,
+					blockAlign: text.textAlign,
+				});
+				return {
+					maxWidth: vLayout.width,
+					height: vLayout.height,
+					visualCenterOffset: 0,
+				};
+			})()
+		: measuredLayout.block;
+
 	const visualRect = getTextVisualRect({
 		textAlign: text.textAlign,
-		block: measuredLayout.block,
+		block,
 		background: resolvedBackground,
 		fontSizeRatio: measuredLayout.fontSizeRatio,
 	});
 
 	return {
 		...measuredLayout,
+		block,
 		resolvedBackground,
 		visualRect,
 	};

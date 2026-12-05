@@ -126,18 +126,78 @@ export function readCaretPositions(
 	return null;
 }
 
-/** Troika caret box from a vertical-layout glyph center (text-group local space). */
-export function verticalGlyphCenterToCaretBox(
-	gx: number,
-	gy: number,
-	layoutHeight: number,
-	fontSize: number,
-): [number, number, number, number] {
-	const half = fontSize * 0.5;
-	const cx = gx;
-	const cy = layoutHeight / 2 - gy;
-	return [cx - half, cx + half, cy - half, cy + half];
-}
+	/**
+	 * Map wipe direction to the writing-mode axis.
+	 * Horizontal text → L/R (ltr/rtl); vertical text → T/B (ttb/btt).
+	 * Preserves forward vs reverse (ltr↔ttb, rtl↔btt).
+	 */
+	export function wipeDirectionForWritingMode(
+		direction: string | null | undefined,
+		align: string | null | undefined,
+	): "ltr" | "rtl" | "ttb" | "btt" {
+		const dir = String(direction || "ltr");
+		const vertical = isVerticalTextAlign(String(align || "center"));
+		if (vertical) {
+			if (dir === "btt" || dir === "rtl") return "btt";
+			return "ttb";
+		}
+		if (dir === "btt" || dir === "rtl") return "rtl";
+		return "ltr";
+	}
+
+	/** Troika caret box from a vertical-layout glyph center (text-group local space). */
+	export function verticalGlyphCenterToCaretBox(
+		gx: number,
+		gy: number,
+		layoutHeight: number,
+		fontSize: number,
+	): [number, number, number, number] {
+		const half = fontSize * 0.5;
+		const cx = gx;
+		const cy = layoutHeight / 2 - gy;
+		return [cx - half, cx + half, cy - half, cy + half];
+	}
+
+	/**
+	 * Wipe/bend AABB in text-root local space from vertical layout (Y-up).
+	 * Prefer this over Troika visibleBounds — face/layout Troika may still hold
+	 * horizontal metrics or only column-0 while glyphs are vertical.
+	 */
+	export function verticalLayoutWipeBounds(
+		ui: {
+			text?: string;
+			fontSize?: number;
+			letterSpacing?: number;
+			lineHeight?: number;
+			align?: string;
+			sizeDelta?: [number, number] | number[];
+		},
+		rect?: { w: number; h: number } | null,
+	): { minX: number; minY: number; maxX: number; maxY: number } | null {
+		const layout = layoutUiVerticalText(ui, rect ?? { w: 1, h: Number.POSITIVE_INFINITY });
+		if (!layout || layout.glyphs.length === 0) return null;
+		if (!(layout.width > 1e-4) || !(layout.height > 1e-4)) return null;
+		const fontSize = Number(ui.fontSize) > 0 ? Number(ui.fontSize) : 48;
+		let minX = Infinity;
+		let minY = Infinity;
+		let maxX = -Infinity;
+		let maxY = -Infinity;
+		for (const g of layout.glyphs) {
+			const box = verticalGlyphCenterToCaretBox(g.x, g.y, layout.height, fontSize);
+			minX = Math.min(minX, box[0]);
+			maxX = Math.max(maxX, box[1]);
+			minY = Math.min(minY, box[2]);
+			maxY = Math.max(maxY, box[3]);
+		}
+		if (!(maxX - minX > 1e-4 && maxY - minY > 1e-4)) return null;
+		const pad = Math.max(2, Math.max(maxX - minX, maxY - minY) * 0.06);
+		return {
+			minX: minX - pad,
+			minY: minY - pad,
+			maxX: maxX + pad,
+			maxY: maxY + pad,
+		};
+	}
 
 /**
  * Build per-code-unit caret boxes from layoutVerticalText glyph centers

@@ -595,15 +595,17 @@ function layoutUiVertical( ui, rect ) {
 	const letterSpacing = Number( ui.letterSpacing ) || 0;
 	const lineHeight = Number( ui.lineHeight ) > 0 ? Number( ui.lineHeight ) : 1.2;
 	const columnGap = Math.max( 0, ( lineHeight - 1 ) * fontSize );
-	const maxColumnHeight = rect && rect.h > 0
-		? rect.h
-		: ( ui.sizeDelta && ui.sizeDelta[ 1 ] ) || fontSize * 3;
+	const text = ui.text != null ? String( ui.text ) : '';
+	void rect;
+	// Same no-wrap policy as NLE (vertical-troika-sync / measure): single tall
+	// column unless an explicit wrap feature is added later. RectTransform height
+	// must not force multi-column (that desynced editor vs NLE preview).
 	return layoutVerticalText( {
-		text: ui.text != null ? String( ui.text ) : '',
+		text,
 		fontSize,
 		letterSpacing,
 		columnGap,
-		maxColumnHeight,
+		maxColumnHeight: Number.POSITIVE_INFINITY,
 		blockAlign: ui.align,
 	} );
 
@@ -623,14 +625,12 @@ function applyVerticalColumnToTroika( troika, ui, col, layout ) {
 	troika.textAlign = 'center';
 	troika.letterSpacing = 0;
 	troika.lineHeight = ( fontSize + letterSpacing ) / fontSize;
-	troika.anchorX = mapAnchorX( ui.align );
+	// col.x is column center from layoutVerticalText.
+	troika.anchorX = 'center';
 	troika.anchorY = 'top';
 	troika.maxWidth = 1e6;
 	const blockTopY = layout.height / 2;
-	const ox = troika.position.x;
-	const oy = troika.position.y;
-	const oz = troika.position.z;
-	troika.position.set( col.x + ox, blockTopY + oy, oz );
+	troika.position.set( col.x, blockTopY, troika.position.z );
 
 }
 
@@ -686,9 +686,9 @@ function baseLayoutOnTroika( troika, ui, rect ) {
 	troika.fontSize = fontSize;
 	if ( troika.sdfGlyphSize == null || troika.sdfGlyphSize < 256 ) troika.sdfGlyphSize = 256;
 	troika.gpuAccelerateSDF = false; // Troika default true is experimental; CJK stems were gappy so force JS SDF.
-	troika.anchorX = mapAnchorX( align );
 	if ( vertical ) {
 
+		troika.anchorX = 'center';
 		troika.anchorY = 'top';
 		troika.textAlign = 'center';
 		troika.letterSpacing = 0;
@@ -699,6 +699,7 @@ function baseLayoutOnTroika( troika, ui, rect ) {
 
 	} else {
 
+		troika.anchorX = mapAnchorX( align );
 		troika.anchorY = mapAnchorY( vAlign );
 		troika.textAlign = align === 'left' || align === 'right' || align === 'justify'
 			? align
@@ -1080,6 +1081,39 @@ function stampFlowerTexRtSlot( material, path ) {
 
 }
 
+function loadFlowerTextureFromBytesMeta( pathKey, bytesMeta, onReady ) {
+
+	if ( ! bytesMeta || ! bytesMeta.buffer ) {
+
+		onReady( null );
+		return;
+
+	}
+
+	const mime = bytesMeta.type || flowerTexMime( bytesMeta.name || pathKey );
+	const blob = new Blob( [ bytesMeta.buffer ], { type: mime } );
+	const url = URL.createObjectURL( blob );
+	_fccTexLoader.load(
+		url,
+		( tex ) => {
+
+			cacheFlowerTexture( pathKey, tex, bytesMeta );
+			URL.revokeObjectURL( url );
+			onReady( tex );
+
+		},
+		undefined,
+		( err ) => {
+
+			URL.revokeObjectURL( url );
+			console.warn( '[FreeFilmCut] flower texture bytes decode failed', pathKey, err );
+			onReady( null );
+
+		},
+	);
+
+}
+
 function loadFlowerTexture( path, onReady ) {
 
 	if ( ! path ) {
@@ -1097,8 +1131,265 @@ function loadFlowerTexture( path, onReady ) {
 		onReady( _fccTexCache.get( path ) );
 		return;
 	}
+	// Session blob: must never be the durable flowerStyle path. If an old style
+	// still points at a blob, prefer the bytes map (same key) before HTTP.
+	if ( String( path ).startsWith( 'blob:' ) ) {
+
+		const ed = typeof window !== 'undefined' ? window.editor : null;
+		const entry = ed && ed._fccFlowerTexBytes && ed._fccFlowerTexBytes.get( path );
+		if ( entry && entry.buffer ) {
+
+			loadFlowerTextureFromBytesMeta( path, entry, onReady );
+			return;
+
+		}
+
+		console.warn( '[FreeFilmCut] flower texture blob path is dead (use assets/flower/… relative path)', path );
+		onReady( null );
+		return;
+
+	}
 	// Project-relative assets/… → File System Access; else HTTP (editor static / CDN).
 	loadFlowerTextureFromProjectOrHttp( path, onReady );
+
+}
+
+/**
+ * Write a picked flower texture into the bound project as
+ * `assets/flower/<packId>/<file>` and return that relative path.
+ * flowerStyle must store this path — never a session blob: URL.
+ */
+export async function persistFlowerTextureToProject( editor, opts ) {
+
+	const buffer = opts && opts.buffer;
+	const name = String( ( opts && opts.name ) || 'texture.png' ).replace( /[<>:"/\\|?*]/g, '_' );
+	const type = ( opts && opts.type ) || flowerTexMime( name );
+	if ( ! editor || ! buffer ) return null;
+
+	const pf = editor.projectFolder;
+	if ( ! pf || typeof pf.hasFolder !== 'function' || ! pf.hasFolder() || typeof pf.saveBlob !== 'function' ) {
+
+		return null;
+
+	}
+
+	let packId = String( ( opts && opts.packId ) || '' ).trim();
+	if ( ! packId && opts && opts.style ) {
+
+		const paths = collectFlowerTexturePaths( opts.style );
+		for ( let i = 0; i < paths.length; i ++ ) {
+
+			const m = String( paths[ i ] ).replace( /\\/g, '/' ).match( /assets\/flower\/([^/]+)\//i );
+			if ( m ) {
+
+				packId = m[ 1 ];
+				break;
+
+			}
+
+		}
+
+	}
+
+	if ( ! packId ) {
+
+		packId = String( ( pf.getName && pf.getName() ) || 'custom' ).replace( /[^\w.\-]+/g, '_' ) || 'custom';
+
+	}
+
+	const subdir = 'assets/flower/' + packId;
+	const ok = await pf.saveBlob( subdir, name, new Blob( [ buffer ], { type: type } ) );
+	if ( ! ok ) return null;
+	const rel = subdir + '/' + name;
+	if ( ! editor._fccFlowerTexBytes ) editor._fccFlowerTexBytes = new Map();
+	editor._fccFlowerTexBytes.set( rel, { name: name, buffer: buffer, type: type } );
+	return rel;
+
+}
+
+/**
+ * Map fileName → assets/flower/<dir>/<file> for healing dead blob: paths.
+ */
+async function buildFlowerAssetPathIndex( editor ) {
+
+	const out = new Map();
+	const pf = editor && editor.projectFolder;
+	if ( ! pf || typeof pf.listAssetDirs !== 'function' || typeof pf.listAssetFiles !== 'function' ) {
+
+		return out;
+
+	}
+
+	try {
+
+		const dirs = await pf.listAssetDirs( 'assets/flower' );
+		for ( let i = 0; i < dirs.length; i ++ ) {
+
+			const dir = dirs[ i ];
+			const files = await pf.listAssetFiles( 'assets/flower/' + dir );
+			for ( let j = 0; j < files.length; j ++ ) {
+
+				const file = files[ j ];
+				const rel = 'assets/flower/' + dir + '/' + file;
+				out.set( file, rel );
+				const stem = file.replace( /\.[^.]+$/, '' );
+				if ( stem && ! out.has( stem ) ) out.set( stem, rel );
+
+			}
+
+		}
+
+	} catch ( e ) {
+
+		/* ignore */
+
+	}
+
+	return out;
+
+}
+
+function rewriteTextureContentPath( content, pathIndex ) {
+
+	if ( ! content || typeof content !== 'object' ) return false;
+	const c = content;
+	const rt = c.renderType || c.render_type;
+	if ( rt !== 'texture' || ! c.texture || typeof c.texture !== 'object' ) return false;
+	const path = String( c.texture.path || '' );
+	if ( ! path.startsWith( 'blob:' ) && ! path.startsWith( 'data:' ) ) return false;
+	const fileName = String( c.texture.fileName || c.texture.name || '' ).trim();
+	const leaf = fileName.split( '/' ).pop() || '';
+	const stem = leaf.replace( /\.[^.]+$/, '' );
+	const hit = ( leaf && pathIndex.get( leaf ) ) || ( stem && pathIndex.get( stem ) ) || '';
+	if ( hit ) {
+
+		c.texture.path = hit;
+		if ( ! c.texture.fileName ) c.texture.fileName = leaf || hit.split( '/' ).pop();
+		return true;
+
+	}
+
+	// Unrecoverable session URL — clear so reopen does not spam ERR_FILE_NOT_FOUND.
+	c.texture.path = '';
+	return true;
+
+}
+
+function walkFlowerStyleTextureRewrite( style, pathIndex ) {
+
+	if ( ! style || typeof style !== 'object' ) return 0;
+	let n = 0;
+	const touch = ( content ) => {
+
+		if ( rewriteTextureContentPath( content, pathIndex ) ) n ++;
+
+	};
+	const walkLayer = ( layer ) => {
+
+		if ( ! layer || typeof layer !== 'object' ) return;
+		if ( layer.content ) touch( layer.content );
+		if ( Array.isArray( layer.strokes ) ) {
+
+			for ( let i = 0; i < layer.strokes.length; i ++ ) {
+
+				if ( layer.strokes[ i ] && layer.strokes[ i ].content ) touch( layer.strokes[ i ].content );
+
+			}
+
+		}
+
+	};
+	if ( style.fill && style.fill.content ) touch( style.fill.content );
+	( style.strokes || [] ).forEach( walkLayer );
+	( style.shadows || [] ).forEach( walkLayer );
+	( style.innerShadows || [] ).forEach( walkLayer );
+	( style.stack || [] ).forEach( ( e ) => {
+
+		if ( ! e || e.kind === 'face' ) return;
+		walkLayer( e );
+
+	} );
+	return n;
+
+}
+
+/**
+ * Replace dead blob:/data: flowerStyle.texture.path with assets/flower/… when
+ * fileName matches a file in the bound project. Clears unrecoverable blobs.
+ */
+export async function healFlowerTextureBlobPaths( editor, root = null ) {
+
+	const scene = root || ( editor && editor.scene );
+	if ( ! editor || ! scene ) return 0;
+	const pathIndex = await buildFlowerAssetPathIndex( editor );
+	let healed = 0;
+	scene.traverse( ( o ) => {
+
+		if ( ! isUIText( o ) ) return;
+		const ui = getFccUI( o );
+		if ( ! ui || ! ui.flowerStyle ) return;
+		healed += walkFlowerStyleTextureRewrite( ui.flowerStyle, pathIndex );
+
+	} );
+	return healed;
+
+}
+
+/**
+ * Clone sceneJSON userData flowerStyle paths: strip session blob:/data: before save.
+ * Prefers assets/flower remap via fileName when editor is provided.
+ */
+export function sanitizeFlowerTexturesInSceneJSON( sceneJSON, editor = null ) {
+
+	if ( ! sceneJSON || ! sceneJSON.object ) return sceneJSON;
+
+	const pathIndex = new Map();
+	if ( editor && editor._fccFlowerTexBytes ) {
+
+		for ( const [ key, entry ] of editor._fccFlowerTexBytes ) {
+
+			if ( ! key || String( key ).startsWith( 'blob:' ) ) continue;
+			if ( ! isProjectRelativeFlowerPath( key ) ) continue;
+			const leaf = key.split( '/' ).pop() || '';
+			if ( leaf ) pathIndex.set( leaf, key );
+			if ( entry && entry.name ) pathIndex.set( String( entry.name ), key );
+
+		}
+
+	}
+
+	( function walk( node ) {
+
+		if ( ! node || typeof node !== 'object' ) return;
+		const ud = node.userData;
+		const ui = ud && ud.fccUI;
+		if ( ui && ui.type === 'text' && ui.flowerStyle ) {
+
+			let cloned;
+			try {
+
+				cloned = JSON.parse( JSON.stringify( ud ) );
+
+			} catch ( e ) {
+
+				cloned = { ...ud, fccUI: { ...ui, flowerStyle: ui.flowerStyle } };
+
+			}
+
+			node.userData = cloned;
+			walkFlowerStyleTextureRewrite( cloned.fccUI.flowerStyle, pathIndex );
+
+		}
+
+		if ( Array.isArray( node.children ) ) {
+
+			for ( let i = 0; i < node.children.length; i ++ ) walk( node.children[ i ] );
+
+		}
+
+	} )( sceneJSON.object );
+
+	return sceneJSON;
 
 }
 
@@ -1125,6 +1416,22 @@ export async function restoreFlowerTexturesFromProject( editor, root = null ) {
 	if ( ! canRead ) return result;
 
 	if ( ! editor._fccFlowerTexBytes ) editor._fccFlowerTexBytes = new Map();
+
+	// Heal legacy flowerStyle.texture.path = blob:… → assets/flower/… before cache.
+	try {
+
+		const healed = await healFlowerTextureBlobPaths( editor, scene );
+		if ( healed > 0 ) {
+
+			console.info( '[FreeFilmCut] healed flower texture blob paths', healed );
+
+		}
+
+	} catch ( e ) {
+
+		console.warn( '[FreeFilmCut] healFlowerTextureBlobPaths failed', e );
+
+	}
 
 	const pathSet = new Set();
 	const texts = [];

@@ -21,7 +21,9 @@ import {
 import {
 	restoreUITextFontsFromProject,
 	restoreFlowerTexturesFromProject,
-} from './ui/UIText.js?v=fcc-ui-234';
+	sanitizeFlowerTexturesInSceneJSON,
+	sanitizeUITextFontsInSceneJSON,
+} from './ui/UIText.js?v=fcc-ui-236';
 import { restoreFccVideosFromProject } from './media/FccVideo.js?v=fcc-ui-207';
 
 
@@ -1407,6 +1409,10 @@ Editor.prototype = {
 					}
 
 				}
+
+				// Never persist session blob: font/texture URLs into project.json.
+				sanitizeUITextFontsInSceneJSON( sceneJSON );
+				sanitizeFlowerTexturesInSceneJSON( sceneJSON, this );
 
 				return sceneJSON;
 

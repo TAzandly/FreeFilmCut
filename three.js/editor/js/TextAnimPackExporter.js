@@ -13,7 +13,7 @@
  */
 import JSZip from 'jszip';
 import { getTextAnimDescriptor } from './textanim/TextAnimRegistry.js';
-import { normalizeTextAnim } from './textanim/TextAnimTypes.js?v=fcc-tanim-24';
+import { normalizeTextAnim } from './textanim/TextAnimTypes.js?v=fcc-tanim-25';
 import { serializeAnimClip } from './anim/FreeCapCutAnimCore.js?v=fcc-anim-20';
 
 const PHASE_FOLDERS = {

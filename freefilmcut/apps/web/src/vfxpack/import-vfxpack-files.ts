@@ -9,6 +9,10 @@ import {
 	normalizeVfxPackType,
 	VFX_PACK_TYPE_LABELS,
 } from "@/vfxpack/pack-placement";
+import {
+	presetFromLoadedArtTextPack,
+	upsertFlowerPackPreset,
+} from "@/vfxpack/flower-pack-catalog";
 import type { LoadedVfxPack, PrimaryVfxPackType } from "@/vfxpack/types";
 
 function isVfxPackFile(file: File): boolean {
@@ -42,11 +46,11 @@ export async function importVfxPackFiles({
 
 	const imported: LoadedVfxPack[] = [];
 	const registerPack = usePackRegistry.getState().registerPack;
-	const catalog = usePackCatalogStore.getState();
 
 	for (const file of packFiles) {
 		try {
-			const existingByName = catalog.entries.find(
+			const catalogBefore = usePackCatalogStore.getState();
+			const existingByName = catalogBefore.entries.find(
 				(p) =>
 					p.sourceFileName &&
 					p.sourceFileName.toLowerCase() === file.name.toLowerCase(),
@@ -62,29 +66,56 @@ export async function importVfxPackFiles({
 				continue;
 			}
 			const existingById =
-				catalog.getEntry(pack.id) ||
+				catalogBefore.getEntry(pack.id) ||
 				usePackRegistry.getState().getPack(pack.id);
 			await persistUserVfxPackFile({ file, pack });
 			registerPack(pack);
 			noteHydratedPack(pack.id);
 			imported.push(pack);
-			const placement = getVfxPackPlacement({ type: pack.type });
 			const replaced = Boolean(existingById || existingByName);
+
+			let skipSuccessToast = false;
+			if (type === "art-text") {
+				// Fresh store after persist — poster/hover are written by persistUserVfxPackFile.
+				const entry = usePackCatalogStore.getState().getEntry(pack.id);
+				const preset = presetFromLoadedArtTextPack(pack, {
+					coverUrl: entry?.posterUrl ?? null,
+					previewUrl: entry?.hoverUrl ?? null,
+				});
+				if (preset) {
+					upsertFlowerPackPreset(preset);
+				} else {
+					skipSuccessToast = true;
+					toast.message(
+						replaced
+							? `Replaced ${pack.displayName}`
+							: `Imported ${pack.displayName}`,
+						{
+							description:
+								"No flowerStyle found — not shown under Text → Effects",
+						},
+					);
+				}
+			}
+
+			const placement = getVfxPackPlacement({ type: pack.type });
 			const typeMismatch =
 				expectTypes != null &&
 				expectTypes.length > 0 &&
 				!expectTypes.includes(type);
 
-			toast.success(
-				replaced
-					? `Replaced ${pack.displayName}`
-					: `Imported ${pack.displayName}`,
-				{
-					description: typeMismatch
-						? `Type is ${VFX_PACK_TYPE_LABELS[type]} — open that panel to use it. ${placement.dragHint}`
-						: `${placement.label} · saved for next launch`,
-				},
-			);
+			if (!skipSuccessToast) {
+				toast.success(
+					replaced
+						? `Replaced ${pack.displayName}`
+						: `Imported ${pack.displayName}`,
+					{
+						description: typeMismatch
+							? `Type is ${VFX_PACK_TYPE_LABELS[type]} — open that panel to use it. ${placement.dragHint}`
+							: `${placement.label} · saved for next launch`,
+					},
+				);
+			}
 		} catch (error) {
 			console.error(error);
 			toast.error(`Failed to import ${file.name}`, {

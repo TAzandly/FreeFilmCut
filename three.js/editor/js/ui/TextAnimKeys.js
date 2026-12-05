@@ -16,7 +16,7 @@ import {
 	TEXTANIM_PATH_PREFIX,
 } from '../anim/FreeCapCutAnimCore.js?v=fcc-anim-20';
 import { getTextAnimDescriptor } from '../textanim/TextAnimRegistry.js';
-import { ensureTextAnimOnUI, timeToProgressKeys } from '../textanim/TextAnimTypes.js?v=fcc-tanim-24';
+import { ensureTextAnimOnUI, timeToProgressKeys } from '../textanim/TextAnimTypes.js?v=fcc-tanim-25';
 import { getTextAnimSampleOpts } from './TextAnimOverrides.js';
 import { getFccUI, isUIText } from './UIConstants.js?v=fcc-ui-108';
 

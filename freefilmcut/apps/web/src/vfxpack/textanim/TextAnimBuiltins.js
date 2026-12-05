@@ -45,7 +45,7 @@ const NUM_SCALE = { type: 'number', min: 0, max: 4, step: 0.01 };
 
 /**
  * charIn / charOut: single keyable channel values (no From->To).
- * Defaults are the resting pose; the anim editor keys the entrance/exit.
+ * Schema defaults are rest; createDefaultComponent seeds a CapCut-like far pose.
  *
  * Two sampling modes (see TextAnimEngine):
  *   paramsMapped — params were re-sampled at this char's local progress on the

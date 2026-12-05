@@ -17,7 +17,7 @@ import {
 	isUIText,
 } from './UIConstants.js?v=fcc-ui-108';
 import { applyUIObjectFlags } from './UIRectLayout.js?v=fcc-ui-150';
-import { syncUITextContent } from './UIText.js?v=fcc-ui-234';
+import { syncUITextContent } from './UIText.js?v=fcc-ui-235';
 
 function createDefaultUIMaterial() {
 

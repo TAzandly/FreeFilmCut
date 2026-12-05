@@ -21,7 +21,7 @@ import {
 	readLocalScale,
 	FCC_IMAGE_MESH,
 } from './UIConstants.js?v=fcc-ui-108';
-import { applyTextTransform, applyTextTransformNested } from './UIText.js?v=fcc-ui-234';
+import { applyTextTransform, applyTextTransformNested } from './UIText.js?v=fcc-ui-235';
 
 /**
  * Apply fccUI localEulerAngles (deg) + localScale only.

@@ -10,8 +10,8 @@ import { getTextAnimSampleOpts } from '../js/ui/TextAnimOverrides.js';
 import {
 	createDefaultTextAnim, createDefaultComponent, normalizeComponentInPlace, timeToProgressKeys,
 	ensureTextAnimOnUI,
-} from '../js/textanim/TextAnimTypes.js?v=fcc-tanim-22';
-import { sampleTextAnim, sampleTextPassOps, charWeight } from '../js/textanim/TextAnimEngine.js?v=fcc-tanim-22';
+} from '../js/textanim/TextAnimTypes.js?v=fcc-tanim-25';
+import { sampleTextAnim, sampleTextPassOps, charWeight } from '../js/textanim/TextAnimEngine.js?v=fcc-tanim-25';
 import { getTextAnimDescriptor } from '../js/textanim/TextAnimRegistry.js';
 
 const near = ( a, b, eps = 1e-6 ) => assert.ok( Math.abs( a - b ) <= eps, a + ' !~ ' + b );
@@ -173,17 +173,17 @@ function charInAnim() {
 
 }
 
-test( 'no progress key = end state; static amplitude + keyed progress', () => {
+test( 'createDefaultComponent charIn seeds far pose; progress 0/1 mix', () => {
 
 	const { anim, c } = charInAnim();
-	// Rest defaults: no keys → progress held at 1 → rest pose.
+	near( c.params.opacity, 0 );
+	near( c.params.offsetY, - 36 );
+	near( c.params.scale, 0.55 );
+	// No keys → progress held at 1 → rest pose even with far static params.
 	let s = sampleTextAnim( anim, 3, {} );
 	near( s.charPoses[ 0 ].opacity, 1 );
 	near( s.charPoses[ 0 ].offsetY, 0 );
 
-	// Static sidebar amplitude (start pose) + progress 0 → all chars at start.
-	c.params.offsetY = - 36;
-	c.params.opacity = 0;
 	const values = new Map( [ [ c.id + '.progress', 0 ] ] );
 	s = sampleTextAnim( anim, 3, { values } );
 	near( s.charPoses[ 0 ].opacity, 0 );
