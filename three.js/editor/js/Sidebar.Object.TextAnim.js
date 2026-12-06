@@ -7,8 +7,9 @@
  *   every control is generated from the descriptor's param schema
  *
  * Timing lives in the Text's `.anim` clip: `textAnim.<id>.progress` plus any
- * keyed param. A keyed field is read-only here (◆) — edit it in the animation
- * panel. Static values below are what un-keyed fields use.
+ * keyed param. Keyed fields stay editable: a change writes a key at the
+ * playhead. ◇ adds the first key; ◆ clears the track. Un-keyed fields keep a
+ * static value. selector.seed is static-only (no diamond).
  */
 
 import { UIPanel, UIRow, UIText, UIButton, UISelect, UICheckbox, UINumber, UIDiv } from './libs/ui.js';
@@ -37,7 +38,10 @@ import {
 	findTextAnimTrack,
 	migrateTextAnimTimesOn,
 	textAnimPath,
-} from './ui/TextAnimKeys.js?v=fcc-ui-146';
+	setTextAnimKeyAtPlayhead,
+	clearTextAnimFieldKeys,
+} from './ui/TextAnimKeys.js?v=fcc-ui-147';
+import { getTextAnimSampleOpts } from './ui/TextAnimOverrides.js';
 
 const CH_LABELS = {
 	opacity: [ 'Opacity', '透明度' ],
@@ -133,8 +137,8 @@ function SidebarObjectTextAnim( editor ) {
 	} );
 
 	const hint = new UIText( t(
-		'Components stack in order. Timing = keyframes in the animation panel (progress / params). ◆ = keyed.',
-		'组件按顺序叠加；时间由动画编辑器里的关键帧控制（进度 / 参数）。◆ = 已 K 帧，在动画编辑器中修改。',
+		'Components stack in order. Edit a keyed value here to write a key at the playhead. ◇ adds the first key; ◆ clears the track.',
+		'组件按顺序叠加。已 K 的数值可在此修改，并在播放头写入关帧。◇ 添加首帧，◆ 清除轨道。',
 	) ).setFontSize( '11px' ).setColor( '#aaa' ).setMarginTop( '4px' );
 	body.add( hint );
 
@@ -193,7 +197,7 @@ function SidebarObjectTextAnim( editor ) {
 
 	}
 
-	/** True when this field has keys in any clip (the sidebar value is then ignored). */
+	/** True when this field has a textAnim track in any clip. */
 	function isKeyed( comp, field ) {
 
 		const obj = currentText();
@@ -201,18 +205,114 @@ function SidebarObjectTextAnim( editor ) {
 
 	}
 
-	function markKeyed( row, inputs ) {
+	function playheadSample( comp, field, fallback ) {
 
-		const label = row.dom.firstChild;
-		if ( label ) label.textContent = '◆ ' + label.textContent;
-		row.dom.title = t( 'Keyed — edit in the animation panel', '已 K 帧 —— 请在动画编辑器中修改' );
-		for ( const n of inputs ) {
+		const obj = currentText();
+		const values = obj ? getTextAnimSampleOpts( obj ).values : null;
+		if ( values ) {
 
-			n.dom.disabled = true;
-			n.dom.style.opacity = '0.55';
-			n.dom.style.pointerEvents = 'none';
+			const v = values.get( comp.id + '.' + field );
+			if ( v !== undefined ) return v;
 
 		}
+		return fallback;
+
+	}
+
+	// refreshAnimPanel dispatches objectChanged, which rebuilds this panel.
+	// Hold that off while a number/checkbox is mid-edit so the input stays bound.
+	let suppressSidebarRefresh = false;
+
+	function writeField( comp, field, value, staticApply ) {
+
+		const obj = currentText();
+		const path = textAnimPath( comp.id, field );
+		if ( obj && isKeyed( comp, field ) ) {
+
+			suppressSidebarRefresh = true;
+			try {
+
+				setTextAnimKeyAtPlayhead( editor, obj, path, value );
+				refreshAnimPanel();
+				dirty( false );
+
+			} finally {
+
+				suppressSidebarRefresh = false;
+
+			}
+			return;
+
+		}
+		staticApply( value );
+		dirty( false );
+
+	}
+
+	function toggleKey( comp, field, currentValue ) {
+
+		const obj = currentText();
+		if ( ! obj ) return;
+		const path = textAnimPath( comp.id, field );
+		if ( isKeyed( comp, field ) ) {
+
+			clearTextAnimFieldKeys( editor, obj.uuid, path );
+			const parts = field.split( '.' );
+			if ( parts[ 0 ] === 'selector' && comp.selector ) comp.selector[ parts[ 1 ] ] = currentValue;
+			else if ( field !== 'progress' && field !== 'enabled' ) comp.params[ field ] = currentValue;
+			refresh();
+			refreshAnimPanel();
+			dirty( true );
+			return;
+
+		}
+		setTextAnimKeyAtPlayhead( editor, obj, path, currentValue );
+		refresh();
+		refreshAnimPanel();
+		dirty( true );
+
+	}
+
+	function markKeyed( row, inputs, onDiamondClick ) {
+
+		const label = row.dom.firstChild;
+		if ( label ) {
+
+			label.textContent = '◆ ' + String( label.textContent || '' ).replace( /^◆\s*/, '' );
+			label.style.cursor = 'pointer';
+			label.title = t(
+				'Click ◆ to clear keys. Edit value to key at playhead.',
+				'点击 ◆ 清除关帧；改数值会在播放头写关帧',
+			);
+			label.onclick = ( e ) => {
+
+				e.preventDefault();
+				e.stopPropagation();
+				if ( onDiamondClick ) onDiamondClick();
+
+			};
+
+		}
+		row.dom.title = label ? label.title : '';
+		// Do NOT disable inputs.
+
+	}
+
+	function markKeyable( row, onDiamondClick ) {
+
+		const label = row.dom.firstChild;
+		if ( ! label || ! onDiamondClick ) return;
+		if ( String( label.textContent || '' ).indexOf( '◆' ) === 0 ) return;
+		label.textContent = '◇ ' + label.textContent;
+		label.style.cursor = 'pointer';
+		label.title = t( 'Click to add key at playhead', '点击在播放头添加关帧' );
+		label.onclick = ( e ) => {
+
+			e.preventDefault();
+			e.stopPropagation();
+			onDiamondClick();
+
+		};
 
 	}
 
@@ -286,8 +386,11 @@ function SidebarObjectTextAnim( editor ) {
 
 	}
 
-	/** @param {boolean} [keyed] value comes from .anim keys → read-only */
-	function addNumber( parent, label, value, onChange, range, step, precision, width, keyed ) {
+	/**
+	 * @param {boolean} [keyed]
+	 * @param {Function} [onDiamondClick] ◇ add first key / ◆ clear track
+	 */
+	function addNumber( parent, label, value, onChange, range, step, precision, width, keyed, onDiamondClick ) {
 
 		const row = labelRow( parent, label );
 		const n = new UINumber( value )
@@ -298,11 +401,11 @@ function SidebarObjectTextAnim( editor ) {
 			.onChange( () => {
 
 				onChange( n.getValue() );
-				dirty( false );
 
 			} );
 		row.add( n );
-		if ( keyed ) markKeyed( row, [ n ] );
+		if ( keyed ) markKeyed( row, [ n ], onDiamondClick );
+		else if ( onDiamondClick ) markKeyable( row, onDiamondClick );
 		return n;
 
 	}
@@ -553,19 +656,28 @@ function SidebarObjectTextAnim( editor ) {
 
 				}, '110px' );
 
-			addNumber( cardBody, t( 'Stagger', '错开' ), comp.selector.delay,
+			const delayField = 'selector.delay';
+			const delayKeyed = isKeyed( comp, delayField );
+			const delayShown = delayKeyed ? playheadSample( comp, delayField, comp.selector.delay ) : comp.selector.delay;
+			const delayNum = addNumber( cardBody, t( 'Stagger', '错开' ), delayShown,
 				( v ) => {
 
-					comp.selector.delay = Math.max( 0, Math.min( 1, v ) );
+					const clamped = Math.max( 0, Math.min( 1, v ) );
+					writeField( comp, delayField, clamped, ( x ) => { comp.selector.delay = x; } );
 
-				}, [ 0, 1 ], 0.02, 2, '48px', isKeyed( comp, 'selector.delay' ) );
+				}, [ 0, 1 ], 0.02, 2, '48px', delayKeyed,
+				() => toggleKey( comp, delayField, delayNum.getValue() ) );
 
-			addNumber( cardBody, t( 'Amount', '强度' ), comp.selector.amount,
+			const amountField = 'selector.amount';
+			const amountKeyed = isKeyed( comp, amountField );
+			const amountShown = amountKeyed ? playheadSample( comp, amountField, comp.selector.amount ) : comp.selector.amount;
+			const amountNum = addNumber( cardBody, t( 'Amount', '强度' ), amountShown,
 				( v ) => {
 
-					comp.selector.amount = v;
+					writeField( comp, amountField, v, ( x ) => { comp.selector.amount = x; } );
 
-				}, [ - 4, 4 ], 0.02, 2, '48px', isKeyed( comp, 'selector.amount' ) );
+				}, [ - 4, 4 ], 0.02, 2, '48px', amountKeyed,
+				() => toggleKey( comp, amountField, amountNum.getValue() ) );
 
 			const easeOptions = {};
 			for ( const e of TEXTANIM_EASES ) easeOptions[ e ] = e;
@@ -577,28 +689,29 @@ function SidebarObjectTextAnim( editor ) {
 
 				}, '96px' );
 
-			const rangeRow = labelRow( cardBody, t( 'Chars', '字范围' ) );
-			const r0 = new UINumber( comp.selector.start ).setRange( 0, 1 ).setPrecision( 2 )
-				.setStep( 0.01 ).setWidth( '44px' )
-				.onChange( () => {
+			const startField = 'selector.start';
+			const startKeyed = isKeyed( comp, startField );
+			const startShown = startKeyed ? playheadSample( comp, startField, comp.selector.start ) : comp.selector.start;
+			const startNum = addNumber( cardBody, t( 'Range start', '字范围起' ), startShown,
+				( v ) => {
 
-					comp.selector.start = Math.max( 0, Math.min( 1, r0.getValue() ) );
-					dirty( false );
+					const clamped = Math.max( 0, Math.min( 1, v ) );
+					writeField( comp, startField, clamped, ( x ) => { comp.selector.start = x; } );
 
-				} );
-			const r1 = new UINumber( comp.selector.end ).setRange( 0, 1 ).setPrecision( 2 )
-				.setStep( 0.01 ).setWidth( '44px' )
-				.onChange( () => {
+				}, [ 0, 1 ], 0.01, 2, '48px', startKeyed,
+				() => toggleKey( comp, startField, startNum.getValue() ) );
 
-					comp.selector.end = Math.max( 0, Math.min( 1, r1.getValue() ) );
-					dirty( false );
+			const endField = 'selector.end';
+			const endKeyed = isKeyed( comp, endField );
+			const endShown = endKeyed ? playheadSample( comp, endField, comp.selector.end ) : comp.selector.end;
+			const endNum = addNumber( cardBody, t( 'Range end', '字范围止' ), endShown,
+				( v ) => {
 
-				} );
-			rangeRow.add( r0 );
-			rangeRow.add( new UIText( '⋮' ).setMarginLeft( '2px' ).setMarginRight( '2px' ) );
-			rangeRow.add( r1 );
-			const rangeKeyed = [ isKeyed( comp, 'selector.start' ), isKeyed( comp, 'selector.end' ) ];
-			if ( rangeKeyed[ 0 ] || rangeKeyed[ 1 ] ) markKeyed( rangeRow, [ r0, r1 ].filter( ( _, k ) => rangeKeyed[ k ] ) );
+					const clamped = Math.max( 0, Math.min( 1, v ) );
+					writeField( comp, endField, clamped, ( x ) => { comp.selector.end = x; } );
+
+				}, [ 0, 1 ], 0.01, 2, '48px', endKeyed,
+				() => toggleKey( comp, endField, endNum.getValue() ) );
 
 			if ( comp.selector.order === 'random' ) {
 
@@ -606,8 +719,9 @@ function SidebarObjectTextAnim( editor ) {
 					( v ) => {
 
 						comp.selector.seed = Math.floor( v ) || 1;
+						dirty( false );
 
-					}, [ 1, 99999 ], 1, 0, '48px' );
+					}, [ 1, 99999 ], 1, 0, '48px', false );
 
 			}
 
@@ -699,28 +813,37 @@ function SidebarObjectTextAnim( editor ) {
 
 			} else if ( def.type === 'bool' ) {
 
+				const keyed = isKeyed( comp, key );
+				const bit = keyed
+					? playheadSample( comp, key, comp.params[ key ] ? 1 : 0 )
+					: ( comp.params[ key ] ? 1 : 0 );
 				const row = labelRow( params, label );
-				const cb = new UICheckbox( !! comp.params[ key ] ).onChange( () => {
+				const cb = new UICheckbox( bit >= 0.5 ).onChange( () => {
 
-					comp.params[ key ] = cb.getValue();
-					dirty( false );
+					const next = cb.getValue() ? 1 : 0;
+					writeField( comp, key, next, ( x ) => { comp.params[ key ] = !! x; } );
 
 				} );
 				row.add( cb );
-				if ( isKeyed( comp, key ) ) markKeyed( row, [ cb ] );
+				const onDiamond = () => toggleKey( comp, key, cb.getValue() ? 1 : 0 );
+				if ( keyed ) markKeyed( row, [ cb ], onDiamond );
+				else markKeyable( row, onDiamond );
 
 			} else {
 
-				addNumber( params, label + unit, comp.params[ key ],
+				const keyed = isKeyed( comp, key );
+				const shown = keyed ? playheadSample( comp, key, comp.params[ key ] ) : comp.params[ key ];
+				const num = addNumber( params, label + unit, shown,
 					( v ) => {
 
-						comp.params[ key ] = v;
+						writeField( comp, key, v, ( x ) => { comp.params[ key ] = x; } );
 
 					},
 					[ def.min != null ? def.min : - 9999, def.max != null ? def.max : 9999 ],
 					def.step != null ? def.step : 0.01,
 					( def.step != null && def.step < 0.1 ) ? 3 : 2,
-					'56px', isKeyed( comp, key ) );
+					'56px', keyed,
+					() => toggleKey( comp, key, num.getValue() ) );
 
 			}
 
@@ -768,8 +891,8 @@ function SidebarObjectTextAnim( editor ) {
 	body.add( dbgRow );
 
 	const note = new UIText( t(
-		'· Wipe / bend run in the text materials. Key progress & params via “+ Text anim keys” in the animation panel; the timeline drives them through the clip.',
-		'· 扫光 / 弯曲在文字材质里完成。进度与参数在动画编辑器「+ 文字动画关键帧」里 K；Timeline 通过动画片段驱动。',
+		'· Wipe / bend run in the text materials. Key progress & params here (◇ / ◆) or via “+ Text anim keys” in the animation panel; the timeline drives them through the clip.',
+		'· 扫光 / 弯曲在文字材质里完成。进度与参数可在此用 ◇ / ◆ K 帧，或在动画编辑器「+ 文字动画关键帧」里 K；Timeline 通过动画片段驱动。',
 	) ).setFontSize( '10px' ).setColor( '#8a8' ).setMarginTop( '6px' );
 	body.add( note );
 
@@ -777,6 +900,8 @@ function SidebarObjectTextAnim( editor ) {
 	let draggingIndex = null;
 
 	function refresh() {
+
+		if ( suppressSidebarRefresh ) return;
 
 		const obj = currentText();
 		if ( ! obj ) {
