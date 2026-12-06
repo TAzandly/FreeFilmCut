@@ -220,16 +220,16 @@ function withObjectClip( editor, object, fn ) {
 
 }
 
-function resolvePlayheadTime( editor, tOpt ) {
+function resolvePlayheadTime( editor, tOpt, clip ) {
 
 	if ( Number.isFinite( tOpt ) ) return Math.max( 0, Number( tOpt ) );
-	const clip = editor && editor.activeFreecapcutAnim;
+	const c = clip || ( editor && editor.activeFreecapcutAnim );
 	const raw = ( editor && typeof editor.getAnimPreviewTime === 'function' )
 		? Number( editor.getAnimPreviewTime() ) || 0
 		: 0;
-	if ( ! clip ) return Math.max( 0, raw );
-	const fps = Number( clip.fps ) > 0 ? Number( clip.fps ) : 30;
-	const mapped = mapAnimTime( raw, clip.duration, clip.loop );
+	if ( ! c ) return Math.max( 0, raw );
+	const fps = Number( c.fps ) > 0 ? Number( c.fps ) : 30;
+	const mapped = mapAnimTime( raw, c.duration, c.loop );
 	return Math.round( mapped * fps ) / fps;
 
 }
@@ -241,11 +241,13 @@ function resolvePlayheadTime( editor, tOpt ) {
 export function setTextAnimKeyAtPlayhead( editor, object, path, value, tOpt ) {
 
 	if ( ! editor || ! object || ! path || ! Number.isFinite( Number( value ) ) ) return null;
-	const t = resolvePlayheadTime( editor, tOpt );
 	const v = Number( value );
 	return withObjectClip( editor, object, ( clip, target ) => {
 
-		const tr = ensureTrack( target, path );
+		const t = resolvePlayheadTime( editor, tOpt, clip );
+		const info = textAnimTrackInfo( object, path, true );
+		const interp = info && info.interp === 'step' ? 'step' : 'linear';
+		const tr = ensureTrack( target, path, interp );
 		upsertKey( tr, t, v );
 
 	} );
