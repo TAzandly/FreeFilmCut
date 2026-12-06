@@ -27,7 +27,7 @@ import {
 	listTextAnimKeyPaths,
 	textAnimTrackInfo,
 	migratePendingTextAnimTimes,
-} from './ui/TextAnimKeys.js?v=fcc-ui-146';
+} from './ui/TextAnimKeys.js?v=fcc-ui-147';
 import {
 	findThreeClipsNear,
 	playThreeClip,

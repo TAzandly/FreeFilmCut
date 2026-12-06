@@ -891,8 +891,8 @@ function SidebarObjectTextAnim( editor ) {
 	body.add( dbgRow );
 
 	const note = new UIText( t(
-		'· Wipe / bend run in the text materials. Key progress & params here (◇ / ◆) or via “+ Text anim keys” in the animation panel; the timeline drives them through the clip.',
-		'· 扫光 / 弯曲在文字材质里完成。进度与参数可在此用 ◇ / ◆ K 帧，或在动画编辑器「+ 文字动画关键帧」里 K；Timeline 通过动画片段驱动。',
+		'· Wipe / bend run in the text materials. Key progress via “Add keys” or “+ Text anim keys” in the animation panel; key params with ◇ / ◆ here. The timeline drives them through the clip.',
+		'· 扫光 / 弯曲在文字材质里完成。进度用「生成关键帧」或动画编辑器「+ 文字动画关键帧」K 帧；参数在此用 ◇ / ◆ K 帧。Timeline 通过动画片段驱动。',
 	) ).setFontSize( '10px' ).setColor( '#8a8' ).setMarginTop( '6px' );
 	body.add( note );
 
