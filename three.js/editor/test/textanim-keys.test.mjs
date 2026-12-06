@@ -13,6 +13,13 @@ import {
 } from '../js/textanim/TextAnimTypes.js?v=fcc-tanim-25';
 import { sampleTextAnim, sampleTextPassOps, charWeight } from '../js/textanim/TextAnimEngine.js?v=fcc-tanim-25';
 import { getTextAnimDescriptor } from '../js/textanim/TextAnimRegistry.js';
+import {
+	listTextAnimKeyPaths,
+	setTextAnimKeyAtPlayhead,
+	clearTextAnimFieldKeys,
+	findTextAnimTrack,
+	textAnimPath,
+} from '../js/ui/TextAnimKeys.js';
 
 const near = ( a, b, eps = 1e-6 ) => assert.ok( Math.abs( a - b ) <= eps, a + ' !~ ' + b );
 
@@ -276,5 +283,85 @@ test( 'wave uses the clip clock; wipe progress comes from keys', () => {
 	const ops = sampleTextPassOps( anim, { values: new Map( [ [ wipe.id + '.progress', 0.25 ] ] ) } );
 	near( ops.find( ( o ) => o.kind === 'wipe' ).progress, 0.25 );
 	near( sampleTextPassOps( anim, {} ).find( ( o ) => o.kind === 'wipe' ).progress, 1 );
+
+} );
+
+function fakeEditorWithClip( object ) {
+
+	const clip = normalizeAnim( {
+		name: 'TestAnim',
+		fps: 30,
+		duration: 2,
+		loop: 'clamp',
+		targets: [ { objectUuid: object.uuid, tracks: [] } ],
+	} );
+	return {
+		activeFreecapcutAnim: clip,
+		freecapcutAnims: [ clip ],
+		getAnimPreviewTime: () => 0.5,
+		scene: { getObjectByProperty: ( k, v ) => ( v === object.uuid ? object : null ) },
+	};
+
+}
+
+test( 'listTextAnimKeyPaths omits selector.seed', () => {
+
+	const anim = createDefaultTextAnim();
+	anim.enabled = true;
+	const c = createDefaultComponent( anim, 'charIn' );
+	anim.components.push( c );
+	const object = { uuid: 't1', userData: { fccUI: { type: 'text', textAnim: anim } } };
+	const paths = listTextAnimKeyPaths( object ).map( ( p ) => p.path );
+	assert.ok( paths.some( ( p ) => p.endsWith( '.selector.delay' ) ) );
+	assert.ok( ! paths.some( ( p ) => p.endsWith( '.selector.seed' ) ) );
+
+} );
+
+test( 'setTextAnimKeyAtPlayhead upserts and updates same frame', () => {
+
+	const anim = createDefaultTextAnim();
+	anim.enabled = true;
+	const c = createDefaultComponent( anim, 'wave' );
+	anim.components.push( c );
+	const object = {
+		uuid: 't2',
+		userData: {
+			fccUI: { type: 'text', textAnim: anim },
+			freecapcutAnimController: { enabled: true, clipId: 'TestAnim' },
+		},
+	};
+	const editor = fakeEditorWithClip( object );
+	const path = textAnimPath( c.id, 'freq' );
+	setTextAnimKeyAtPlayhead( editor, object, path, 2 );
+	let tr = findTextAnimTrack( editor, object.uuid, path );
+	assert.ok( tr && tr.keys.length >= 1 );
+	const t0 = tr.keys[ 0 ].t;
+	assert.equal( tr.keys[ 0 ].v, 2 );
+	setTextAnimKeyAtPlayhead( editor, object, path, 3.5, t0 );
+	tr = findTextAnimTrack( editor, object.uuid, path );
+	assert.equal( tr.keys.length, 1 );
+	assert.equal( tr.keys[ 0 ].v, 3.5 );
+
+} );
+
+test( 'clearTextAnimFieldKeys removes the track', () => {
+
+	const anim = createDefaultTextAnim();
+	anim.enabled = true;
+	const c = createDefaultComponent( anim, 'wave' );
+	anim.components.push( c );
+	const object = {
+		uuid: 't3',
+		userData: {
+			fccUI: { type: 'text', textAnim: anim },
+			freecapcutAnimController: { enabled: true, clipId: 'TestAnim' },
+		},
+	};
+	const editor = fakeEditorWithClip( object );
+	const path = textAnimPath( c.id, 'speed' );
+	setTextAnimKeyAtPlayhead( editor, object, path, 1.25, 0.2 );
+	assert.ok( findTextAnimTrack( editor, object.uuid, path ) );
+	clearTextAnimFieldKeys( editor, object.uuid, path );
+	assert.equal( findTextAnimTrack( editor, object.uuid, path ), null );
 
 } );
