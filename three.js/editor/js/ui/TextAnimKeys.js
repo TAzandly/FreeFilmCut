@@ -13,6 +13,7 @@ import {
 	upsertKey,
 	recomputeDuration,
 	listEditorAnimClips,
+	mapAnimTime,
 	TEXTANIM_PATH_PREFIX,
 } from '../anim/FreeCapCutAnimCore.js?v=fcc-anim-20';
 import { getTextAnimDescriptor } from '../textanim/TextAnimRegistry.js';
@@ -216,6 +217,59 @@ function withObjectClip( editor, object, fn ) {
 	recomputeDuration( clip );
 	editor.activeFreecapcutAnim = clip;
 	return clip;
+
+}
+
+function resolvePlayheadTime( editor, tOpt ) {
+
+	if ( Number.isFinite( tOpt ) ) return Math.max( 0, Number( tOpt ) );
+	const clip = editor && editor.activeFreecapcutAnim;
+	const raw = ( editor && typeof editor.getAnimPreviewTime === 'function' )
+		? Number( editor.getAnimPreviewTime() ) || 0
+		: 0;
+	if ( ! clip ) return Math.max( 0, raw );
+	const fps = Number( clip.fps ) > 0 ? Number( clip.fps ) : 30;
+	const mapped = mapAnimTime( raw, clip.duration, clip.loop );
+	return Math.round( mapped * fps ) / fps;
+
+}
+
+/**
+ * Upsert a textAnim.* key on the active clip at the animation playhead.
+ * @param {number} [tOpt] absolute seconds; defaults to snapped getAnimPreviewTime()
+ */
+export function setTextAnimKeyAtPlayhead( editor, object, path, value, tOpt ) {
+
+	if ( ! editor || ! object || ! path || ! Number.isFinite( Number( value ) ) ) return null;
+	const t = resolvePlayheadTime( editor, tOpt );
+	const v = Number( value );
+	return withObjectClip( editor, object, ( clip, target ) => {
+
+		const tr = ensureTrack( target, path );
+		upsertKey( tr, t, v );
+
+	} );
+
+}
+
+/** Remove this path's track from every in-memory editor clip. @returns {number} removed tracks */
+export function clearTextAnimFieldKeys( editor, objectUuid, path ) {
+
+	if ( ! editor || ! objectUuid || ! path ) return 0;
+	let removed = 0;
+	for ( const clip of listEditorAnimClips( editor ) ) {
+
+		for ( const tg of ( clip && clip.targets ) || [] ) {
+
+			if ( ! tg || tg.objectUuid !== objectUuid || ! Array.isArray( tg.tracks ) ) continue;
+			const before = tg.tracks.length;
+			tg.tracks = tg.tracks.filter( ( tr ) => ! ( tr && tr.path === path ) );
+			removed += before - tg.tracks.length;
+
+		}
+
+	}
+	return removed;
 
 }
 
