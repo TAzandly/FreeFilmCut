@@ -1,4 +1,11 @@
 [
   "freecapcut.clip-anim.slide-left.vfxpack",
-  "freecapcut.clip-anim.dynamiczoomout.vfxpack"
+  "freecapcut.clip-anim.dynamiczoomout.vfxpack",
+  "freecapcut.clip-anim.slide-right.vfxpack",
+  "freecapcut.clip-anim.slide-up.vfxpack",
+  "freecapcut.clip-anim.slide-down.vfxpack",
+  "freecapcut.clip-anim.fade-in.vfxpack",
+  "freecapcut.clip-anim.zoom-in.vfxpack",
+  "freecapcut.clip-anim.zoom-out.vfxpack",
+  "freecapcut.clip-anim.rotate-in.vfxpack"
 ]

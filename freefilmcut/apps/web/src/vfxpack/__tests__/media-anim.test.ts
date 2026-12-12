@@ -1,10 +1,87 @@
 import { describe, expect, test } from "bun:test";
 import {
 	activeMediaAnimAtTime,
+	mediaAnimDefaultSlotDuration,
 	mediaAnimPackNativeDuration,
 	mediaAnimPackTime,
+	mediaAnimResolveSlotDuration,
 	mediaAnimSpans,
 } from "@/vfxpack/media-anim";
+
+describe("mediaAnimDefaultSlotDuration", () => {
+	test("combo defaults to clip duration", () => {
+		expect(
+			mediaAnimDefaultSlotDuration({
+				phase: "combo",
+				packNativeDurationSec: 0.5,
+				clipDurationSec: 4.2,
+			}),
+		).toBe(4.2);
+	});
+
+	test("in/out default to pack native duration", () => {
+		expect(
+			mediaAnimDefaultSlotDuration({
+				phase: "in",
+				packNativeDurationSec: 0.5,
+				clipDurationSec: 4.2,
+			}),
+		).toBe(0.5);
+		expect(
+			mediaAnimDefaultSlotDuration({
+				phase: "out",
+				packNativeDurationSec: 0.8,
+				clipDurationSec: 4.2,
+			}),
+		).toBe(0.8);
+	});
+});
+
+describe("mediaAnimResolveSlotDuration", () => {
+	test("keeps existing duration when re-selecting the same pack", () => {
+		expect(
+			mediaAnimResolveSlotDuration({
+				packId: "fade-in",
+				existingSlot: { packId: "fade-in", durationSec: 2.4 },
+				nativeDurationSec: 0.5,
+			}),
+		).toBe(2.4);
+	});
+
+	test("uses native duration when switching to a different pack", () => {
+		expect(
+			mediaAnimResolveSlotDuration({
+				packId: "zoom-in",
+				existingSlot: { packId: "fade-in", durationSec: 2.4 },
+				nativeDurationSec: 0.5,
+			}),
+		).toBe(0.5);
+	});
+
+	test("explicit duration wins over existing and native", () => {
+		expect(
+			mediaAnimResolveSlotDuration({
+				packId: "fade-in",
+				explicitDurationSec: 1.2,
+				existingSlot: { packId: "fade-in", durationSec: 2.4 },
+				nativeDurationSec: 0.5,
+			}),
+		).toBe(1.2);
+	});
+
+	test("combo first assign uses clip-length native default", () => {
+		expect(
+			mediaAnimResolveSlotDuration({
+				packId: "combo-fx",
+				nativeDurationSec: mediaAnimDefaultSlotDuration({
+					phase: "combo",
+					packNativeDurationSec: 0.5,
+					clipDurationSec: 6,
+				}),
+			}),
+		).toBe(6);
+	});
+});
 
 describe("mediaAnimPackNativeDuration", () => {
 	test("uses manifest.duration when present", () => {

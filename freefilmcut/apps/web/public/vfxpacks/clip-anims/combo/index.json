@@ -1,3 +1,9 @@
 [
-  "freecapcut.clip-anim.left-then-down.vfxpack"
+  "freecapcut.clip-anim.left-then-down.vfxpack",
+  "freecapcut.clip-anim.left-then-fade.vfxpack",
+  "freecapcut.clip-anim.right-then-fade.vfxpack",
+  "freecapcut.clip-anim.up-then-fade.vfxpack",
+  "freecapcut.clip-anim.down-then-fade.vfxpack",
+  "freecapcut.clip-anim.rotate-then-fade.vfxpack",
+  "freecapcut.clip-anim.left-then-rotate.vfxpack"
 ]

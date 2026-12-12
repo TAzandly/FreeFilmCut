@@ -75,7 +75,9 @@ import { VfxPackImportButton } from "@/vfxpack/components/vfxpack-import-button"
 import { LazyCatalogThumb } from "@/components/editor/panels/assets/virtual-resource-grid";
 import { resolveVfxPackDurationSeconds } from "@/vfxpack/duration";
 import {
+	mediaAnimDefaultSlotDuration,
 	mediaAnimPackNativeDuration,
+	mediaAnimResolveSlotDuration,
 	mediaAnimSpans,
 	type MediaAnimPhase,
 } from "@/vfxpack/media-anim";
@@ -733,9 +735,20 @@ function MediaAnimationPage({
 	const assignment = element.mediaAnims ?? {};
 	const selectedId = assignment[phase]?.packId ?? null;
 	const selectedDuration = assignment[phase]?.durationSec;
+	const clipDurationSec = mediaTimeToSeconds({ time: element.duration });
+	const packDefaultDurationSec = mediaAnimNativeDurationOf({
+		packId: selectedId,
+		entries: packs,
+	});
 	const durationSec =
 		selectedDuration ??
-		mediaAnimNativeDurationOf({ packId: selectedId, entries: packs });
+		mediaAnimDefaultSlotDuration({
+			phase,
+			packNativeDurationSec: packDefaultDurationSec,
+			clipDurationSec,
+		});
+	const durationMaxSec =
+		phase === "combo" ? Math.max(0.1, clipDurationSec) : 120;
 	const [durationDraft, setDurationDraft] = useState(String(durationSec));
 
 	const visible = useMemo(() => {
@@ -762,6 +775,56 @@ function MediaAnimationPage({
 		};
 	}, []);
 
+	/** Live element — props can be stale after moves / async hydrate. */
+	const liveMediaHost = (): MediaHost => {
+		const fresh = editor.timeline.getElementsWithTracks({
+			elements: [{ trackId, elementId: element.id }],
+		})[0]?.element;
+		return (fresh as MediaHost | undefined) ?? element;
+	};
+
+	const defaultDurationForPack = ({
+		packId,
+		hydrated,
+		clipSec,
+	}: {
+		packId: string;
+		hydrated?: LoadedVfxPack | null;
+		clipSec: number;
+	}) =>
+		mediaAnimDefaultSlotDuration({
+			phase,
+			packNativeDurationSec: mediaAnimNativeDurationOf({
+				packId,
+				entries: packs,
+				hydrated,
+			}),
+			clipDurationSec: clipSec,
+		});
+
+	const resolveAssignDuration = ({
+		packId,
+		durationSec: nextDuration,
+		hydrated,
+	}: {
+		packId: string;
+		durationSec?: number;
+		hydrated?: LoadedVfxPack | null;
+	}) => {
+		const live = liveMediaHost();
+		const clipSec = mediaTimeToSeconds({ time: live.duration });
+		return mediaAnimResolveSlotDuration({
+			packId,
+			explicitDurationSec: nextDuration,
+			existingSlot: live.mediaAnims?.[phase],
+			nativeDurationSec: defaultDurationForPack({
+				packId,
+				hydrated,
+				clipSec,
+			}),
+		});
+	};
+
 	const writeAssignment = ({
 		packId,
 		durationSec: nextDuration,
@@ -769,18 +832,24 @@ function MediaAnimationPage({
 		packId: string | null;
 		durationSec?: number;
 	}) => {
-		const current = element.mediaAnims ?? {};
+		const live = liveMediaHost();
+		const current = live.mediaAnims ?? {};
 		let next: MediaAnimAssignment;
 		if (!packId) {
 			next = { ...current, [phase]: null };
 		} else {
-			const native = mediaAnimNativeDurationOf({ packId, entries: packs });
+			const clipSec = mediaTimeToSeconds({ time: live.duration });
 			const slot = {
 				packId,
-				durationSec:
-					typeof nextDuration === "number" && nextDuration > 0
-						? nextDuration
-						: native,
+				durationSec: mediaAnimResolveSlotDuration({
+					packId,
+					explicitDurationSec: nextDuration,
+					existingSlot: current[phase],
+					nativeDurationSec: defaultDurationForPack({
+						packId,
+						clipSec,
+					}),
+				}),
 			};
 			if (phase === "combo") {
 				next = { in: null, out: null, combo: slot };
@@ -807,14 +876,6 @@ function MediaAnimationPage({
 		}
 	};
 
-	/** Live element — props can be stale after moves / async hydrate. */
-	const liveMediaHost = (): MediaHost => {
-		const fresh = editor.timeline.getElementsWithTracks({
-			elements: [{ trackId, elementId: element.id }],
-		})[0]?.element;
-		return (fresh as MediaHost | undefined) ?? element;
-	};
-
 	/**
 	 * Seek to the phase window start on this clip (In/Combo → clip start;
 	 * Out → clip end minus duration). Always pause first so a running playhead
@@ -830,9 +891,7 @@ function MediaAnimationPage({
 		const live = liveMediaHost();
 		const clipDuration = mediaTimeToSeconds({ time: live.duration });
 		const slotDur = Math.min(
-			typeof nextDuration === "number" && nextDuration > 0
-				? nextDuration
-				: mediaAnimNativeDurationOf({ packId, entries: packs }),
+			resolveAssignDuration({ packId, durationSec: nextDuration }),
 			Math.max(0, clipDuration),
 		);
 		const spans = mediaAnimSpans({
@@ -889,25 +948,23 @@ function MediaAnimationPage({
 		}
 
 		// Jump playhead to the clip phase window immediately (don't wait on hydrate).
-		const tentativeDur =
-			typeof nextDuration === "number" && nextDuration > 0
-				? nextDuration
-				: mediaAnimNativeDurationOf({ packId, entries: packs });
+		// Re-clicking the active pack keeps the user-edited durationSec.
+		const tentativeDur = resolveAssignDuration({
+			packId,
+			durationSec: nextDuration,
+		});
 		clearPreviewTimer();
 		seekAssignmentPreview({ packId, durationSec: tentativeDur });
 
 		void (async () => {
 			const hydrated = await ensureHydratedPack(packId);
-			const resolvedNative =
-				typeof nextDuration === "number" && nextDuration > 0
-					? nextDuration
-					: mediaAnimNativeDurationOf({
-							packId,
-							entries: packs,
-							hydrated,
-						});
-			writeAssignment({ packId, durationSec: resolvedNative });
-			playAssignmentPreview({ packId, durationSec: resolvedNative });
+			const resolved = resolveAssignDuration({
+				packId,
+				durationSec: nextDuration,
+				hydrated,
+			});
+			writeAssignment({ packId, durationSec: resolved });
+			playAssignmentPreview({ packId, durationSec: resolved });
 		})();
 	};
 
@@ -919,7 +976,7 @@ function MediaAnimationPage({
 		preview: boolean;
 	}) => {
 		if (!selectedId || !Number.isFinite(next) || next <= 0) return;
-		const clamped = Math.min(120, Math.max(0.1, next));
+		const clamped = Math.min(durationMaxSec, Math.max(0.1, next));
 		setDurationDraft(String(clamped));
 		writeAssignment({ packId: selectedId, durationSec: clamped });
 		if (preview) {
@@ -972,33 +1029,39 @@ function MediaAnimationPage({
 					)}
 					{selectedId && (
 						<div className="px-3 pt-2">
-							<SectionField label="Duration">
-								<NumberField
-									value={durationDraft}
-									suffix="s"
-									scrubRanges={[{ from: 0.1, to: 30, pixelsPerUnit: 40 }]}
-									scrubClamp={{ min: 0.1, max: 120 }}
-									onChange={(event) => {
-										setDurationDraft(event.currentTarget.value);
-									}}
-									onScrub={(next) => {
-										if (!Number.isFinite(next) || next <= 0) return;
-										commitDuration({ next, preview: false });
-									}}
-									onScrubEnd={() => {
-										const parsed = parseFloat(durationDraft);
-										commitDuration({ next: parsed, preview: true });
-									}}
-									onBlur={() => {
-										const parsed = parseFloat(durationDraft);
-										if (!Number.isFinite(parsed) || parsed <= 0) {
-											setDurationDraft(String(durationSec));
-											return;
-										}
-										commitDuration({ next: parsed, preview: true });
-									}}
-								/>
-							</SectionField>
+								<SectionField label="Duration">
+									<NumberField
+										value={durationDraft}
+										suffix="s"
+										scrubRanges={[
+											{
+												from: 0.1,
+												to: Math.min(30, durationMaxSec),
+												pixelsPerUnit: 40,
+											},
+										]}
+										scrubClamp={{ min: 0.1, max: durationMaxSec }}
+										onChange={(event) => {
+											setDurationDraft(event.currentTarget.value);
+										}}
+										onScrub={(next) => {
+											if (!Number.isFinite(next) || next <= 0) return;
+											commitDuration({ next, preview: false });
+										}}
+										onScrubEnd={() => {
+											const parsed = parseFloat(durationDraft);
+											commitDuration({ next: parsed, preview: true });
+										}}
+										onBlur={() => {
+											const parsed = parseFloat(durationDraft);
+											if (!Number.isFinite(parsed) || parsed <= 0) {
+												setDurationDraft(String(durationSec));
+												return;
+											}
+											commitDuration({ next: parsed, preview: true });
+										}}
+									/>
+								</SectionField>
 						</div>
 					)}
 					<div className="min-h-0 flex-1 overflow-auto px-3 py-3">
